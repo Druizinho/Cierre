@@ -1,0 +1,123 @@
+:root {
+  /* Tipografia y Escalas */
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.375rem;
+
+  /* Espaciado y Layout */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --container-max: 1120px;
+
+  /* Radios Concentricos (outer = inner + padding) */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+
+  /* Movimiento */
+  --duration-fast: 150ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* Superficies y Fondos — Papel Contable (Modo Claro) */
+  --bg-app: #f8f7f4;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f1efe9;
+  --bg-hover: #e8e5dd;
+  --bg-overlay: rgba(24, 24, 27, 0.45);
+
+  /* Bordes */
+  --border-default: #e4e1d8;
+  --border-subtle: #eeebe3;
+  --border-strong: #c9c4b8;
+  --border-focus: #18181b;
+
+  /* Tipografia (WCAG AA garantizado sobre todas las superficies claras) */
+  --text-primary: #18181b;
+  --text-secondary: #44403c;
+  --text-muted: #66615b;
+
+  /* Acento Primario — Tinta Carbon */
+  --accent-primary: #18181b;
+  --accent-primary-hover: #27272a;
+  --text-on-accent: #ffffff;
+  --accent-soft: rgba(24, 24, 27, 0.07);
+
+  /* Semantica Contable (datos financieros) */
+  --color-credit: #0f766e;
+  --color-credit-bg: rgba(15, 118, 110, 0.10);
+  --color-debit: #be123c;
+  --color-debit-bg: rgba(190, 18, 60, 0.09);
+  --color-warning: #b45309;
+  --color-warning-bg: #fefce8;
+  --color-warning-border: #d97706;
+
+  /* Estados de Sistema UI (separados de la semantica contable) */
+  --color-success: #15803d;
+  --color-success-bg: rgba(21, 128, 61, 0.10);
+  --color-error: #b91c1c;
+  --color-error-bg: rgba(185, 28, 28, 0.09);
+  --color-error-border: rgba(185, 28, 28, 0.30);
+  --color-info: #1d4ed8;
+  --color-info-bg: rgba(29, 78, 216, 0.08);
+
+  /* Sombras */
+  --shadow-sm: 0 1px 2px rgba(24, 24, 27, 0.05);
+  --shadow-md: 0 4px 12px rgba(24, 24, 27, 0.07), 0 1px 3px rgba(24, 24, 27, 0.04);
+}
+
+[data-theme="dark"] {
+  /* Superficies y Fondos — Carbon Calido (Modo Oscuro) */
+  --bg-app: #111110;
+  --bg-surface: #1a1918;
+  --bg-subtle: #242321;
+  --bg-hover: #2e2c29;
+  --bg-overlay: rgba(0, 0, 0, 0.65);
+
+  /* Bordes */
+  --border-default: #2e2d2a;
+  --border-subtle: #232220;
+  --border-strong: #44423d;
+  --border-focus: #f4f4f5;
+
+  /* Tipografia (WCAG AA garantizado sobre todas las superficies oscuras) */
+  --text-primary: #f4f4f5;
+  --text-secondary: #b8b5ae;
+  --text-muted: #949088;
+
+  /* Acento Primario — Papel Invertido */
+  --accent-primary: #f4f4f5;
+  --accent-primary-hover: #e4e4e7;
+  --text-on-accent: #111110;
+  --accent-soft: rgba(244, 244, 245, 0.10);
+
+  /* Semantica Contable */
+  --color-credit: #2dd4bf;
+  --color-credit-bg: rgba(45, 212, 191, 0.12);
+  --color-debit: #fb7185;
+  --color-debit-bg: rgba(251, 113, 133, 0.12);
+  --color-warning: #fbbf24;
+  --color-warning-bg: rgba(245, 158, 11, 0.12);
+  --color-warning-border: rgba(245, 158, 11, 0.45);
+
+  /* Estados de Sistema UI */
+  --color-success: #4ade80;
+  --color-success-bg: rgba(74, 222, 128, 0.12);
+  --color-error: #f87171;
+  --color-error-bg: rgba(248, 113, 113, 0.12);
+  --color-error-border: rgba(248, 113, 113, 0.40);
+  --color-info: #60a5fa;
+  --color-info-bg: rgba(96, 165, 250, 0.12);
+
+  /* Sombras */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 6px 16px rgba(0, 0, 0, 0.45);
+}

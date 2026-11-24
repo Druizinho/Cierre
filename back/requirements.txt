@@ -1,0 +1,16 @@
+fastapi
+uvicorn[standard]
+pdfplumber
+pymupdf
+openpyxl
+pydantic
+pydantic-settings
+python-multipart
+httpx
+PyJWT[crypto]
+sqlalchemy[asyncio]
+asyncpg
+pytest
+pytest-asyncio
+supabase>=2.0.0
+python-dotenv>=1.0.0
