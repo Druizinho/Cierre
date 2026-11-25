@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+import httpx
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 
@@ -575,6 +576,124 @@ class FakeSupabaseServiceClient:
         profile = self.profiles.get(user_id)
         return dict(profile) if profile is not None else None
 
+    def list_auth_users(self, page: int = 1, per_page: int = 200) -> list[dict[str, Any]]:
+        users = [dict(user) for user in self.auth_users.values()]
+        start = max(page - 1, 0) * per_page
+        return users[start : start + per_page]
+
+    def create_auth_user(
+        self,
+        email: str,
+        password: str,
+        full_name: str | None = None,
+        email_confirm: bool = True,
+    ) -> dict[str, Any]:
+        normalized_email = email.strip().lower()
+        for existing in self.auth_users.values():
+            if str(existing.get("email") or "").strip().lower() == normalized_email:
+                raise SupabaseAPIError(
+                    status_code=422,
+                    message="A user with this email address has already been registered",
+                )
+        user_id = str(uuid.uuid4())
+        record: dict[str, Any] = {
+            "id": user_id,
+            "email": email.strip(),
+            "password": password,
+            "email_confirmed_at": (
+                datetime.datetime.now(datetime.timezone.utc).isoformat()
+                if email_confirm
+                else None
+            ),
+            "user_metadata": {"full_name": full_name} if full_name else {},
+            "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        }
+        self.auth_users[user_id] = record
+        return dict(record)
+
+    def update_auth_user(
+        self,
+        user_id: str,
+        *,
+        email: str | None = None,
+        password: str | None = None,
+        email_confirm: bool | None = None,
+        full_name: str | None = None,
+    ) -> dict[str, Any]:
+        user = self.auth_users.get(user_id)
+        if user is None:
+            raise SupabaseAPIError(status_code=404, message="User not found")
+        if email is not None:
+            normalized_email = email.strip().lower()
+            for uid, existing in self.auth_users.items():
+                if uid != user_id and str(existing.get("email") or "").strip().lower() == normalized_email:
+                    raise SupabaseAPIError(
+                        status_code=422,
+                        message="A user with this email address has already been registered",
+                    )
+            user["email"] = email.strip()
+        if password is not None:
+            user["password"] = password
+        if email_confirm is not None:
+            user["email_confirmed_at"] = (
+                datetime.datetime.now(datetime.timezone.utc).isoformat()
+                if email_confirm
+                else None
+            )
+        if full_name is not None:
+            user["user_metadata"] = {"full_name": full_name}
+        return dict(user)
+
+    def delete_auth_user(self, user_id: str) -> None:
+        if user_id not in self.auth_users:
+            raise SupabaseAPIError(status_code=404, message="User not found")
+        del self.auth_users[user_id]
+
+    def update_user_profile(self, user_id: str, data: dict[str, Any]) -> dict[str, Any] | None:
+        profile = self.profiles.get(user_id)
+        if profile is None:
+            return None
+        profile.update(data)
+        return dict(profile)
+
+    def delete_user_profile(self, user_id: str) -> None:
+        self.profiles.pop(user_id, None)
+
+    def list_user_profiles(self) -> list[dict[str, Any]]:
+        return [dict(profile) for profile in reversed(list(self.profiles.values()))]
+
+    def create_user_profile(self, data: dict[str, Any]) -> dict[str, Any]:
+        uid = str(data["id"])
+        if uid in self.profiles:
+            raise SupabaseAPIError(status_code=409, message="Duplicate user profile")
+        record = {
+            "id": uid,
+            "role": data["role"],
+            "full_name": data.get("full_name"),
+            "firm_id": data.get("firm_id"),
+            "company_id": data.get("company_id"),
+            "created_at": data.get("created_at")
+            or datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        }
+        self.profiles[uid] = record
+        return dict(record)
+
+    def upsert_user_profile(self, data: dict[str, Any]) -> dict[str, Any]:
+        uid = str(data["id"])
+        existing = self.profiles.get(uid, {})
+        record = {
+            "id": uid,
+            "role": data["role"],
+            "full_name": data.get("full_name"),
+            "firm_id": data.get("firm_id"),
+            "company_id": data.get("company_id"),
+            "created_at": existing.get("created_at")
+            or data.get("created_at")
+            or datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        }
+        self.profiles[uid] = record
+        return dict(record)
+
     def list_firms(self) -> list[dict[str, Any]]:
         return [dict(firm) for firm in reversed(list(self.firms.values()))]
 
@@ -600,6 +719,19 @@ class FakeSupabaseServiceClient:
         if firm is None:
             return None
         firm.update(data)
+        return dict(firm)
+
+    def delete_firm(self, firm_id: str) -> dict[str, Any] | None:
+        firm = self.firms.pop(firm_id, None)
+        if firm is None:
+            return None
+        for cid in [
+            k for k, v in self.companies.items() if str(v.get("firm_id")) == str(firm_id)
+        ]:
+            self.companies.pop(cid, None)
+        self.statements = [
+            row for row in self.statements if str(row.get("firm_id")) != str(firm_id)
+        ]
         return dict(firm)
 
     def list_companies(self, firm_id: str | None = None) -> list[dict[str, Any]]:
@@ -637,14 +769,48 @@ class FakeSupabaseServiceClient:
         company.update(data)
         return dict(company)
 
+    def delete_company(self, company_id: str) -> dict[str, Any] | None:
+        company = self.companies.pop(company_id, None)
+        if company is None:
+            return None
+        self.statements = [
+            row for row in self.statements if str(row.get("company_id")) != str(company_id)
+        ]
+        return dict(company)
+
+    _VALID_STATEMENT_COLUMNS = frozenset(
+        {
+            "id",
+            "firm_id",
+            "company_id",
+            "bank_code",
+            "sudeban_code",
+            "period_label",
+            "original_pdf_filename",
+            "pdf_storage_path",
+            "excel_storage_path",
+            "transactions_count",
+            "unclassified_rows_count",
+            "unclassified_rows_detail",
+            "totals_summary",
+            "created_by",
+            "created_at",
+        }
+    )
+
     def insert_statement(self, data: dict[str, Any]) -> dict[str, Any]:
+        unknown_columns = set(data.keys()) - self._VALID_STATEMENT_COLUMNS
+        if unknown_columns:
+            raise SupabaseAPIError(
+                status_code=400,
+                message="Unknown column in generated_statements",
+            )
         stmt_id = str(data.get("id") or uuid.uuid4())
         record = {
             "id": stmt_id,
             "firm_id": str(data["firm_id"]),
             "company_id": str(data["company_id"]),
             "bank_code": data["bank_code"],
-            "bank_name": data.get("bank_name"),
             "sudeban_code": data.get("sudeban_code"),
             "period_label": data["period_label"],
             "original_pdf_filename": data["original_pdf_filename"],
@@ -655,7 +821,8 @@ class FakeSupabaseServiceClient:
             "unclassified_rows_detail": data.get("unclassified_rows_detail", []),
             "totals_summary": data.get("totals_summary", {}),
             "created_by": data.get("created_by"),
-            "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "created_at": data.get("created_at")
+            or datetime.datetime.now(datetime.timezone.utc).isoformat(),
         }
         self.statements.append(record)
         return dict(record)
@@ -669,10 +836,21 @@ class FakeSupabaseServiceClient:
         ]
         return [dict(row) for row in reversed(rows)]
 
+    def list_statements_by_firm(self, firm_id: str) -> list[dict[str, Any]]:
+        rows = [row for row in self.statements if str(row.get("firm_id")) == str(firm_id)]
+        return [dict(row) for row in reversed(rows)]
+
     def get_statement(self, statement_id: str) -> dict[str, Any] | None:
         for row in self.statements:
             if str(row.get("id")) == str(statement_id):
                 return dict(row)
+        return None
+
+    def delete_statement(self, statement_id: str) -> dict[str, Any] | None:
+        for idx, row in enumerate(self.statements):
+            if str(row.get("id")) == str(statement_id):
+                deleted = self.statements.pop(idx)
+                return dict(deleted)
         return None
 
     def ensure_storage_bucket(self, bucket_name: str | None = None) -> dict[str, Any]:
@@ -695,6 +873,12 @@ class FakeSupabaseServiceClient:
             "content_type": content_type,
         }
         return clean_path
+
+    def delete_storage_file(self, storage_path: str, bucket: str | None = None) -> None:
+        if not storage_path:
+            return
+        clean_path = storage_path.lstrip("/")
+        self.storage_objects.pop(clean_path, None)
 
     def create_signed_url(self, storage_path: str, expires_in: int | None = None) -> str:
         clean_path = storage_path.lstrip("/")
@@ -757,7 +941,7 @@ class TestSaaSApi(unittest.TestCase):
         self.fake_supabase.companies[self.company_a_id] = {
             "id": self.company_a_id,
             "firm_id": self.firm_a_id,
-            "business_name": "CYBER BROTHER 3000 C.A.",
+            "business_name": "COMERCIALIZADORA LOS ANDES, C.A.",
             "rif": "J-50360949-0",
             "default_bank": "BDT",
             "account_mask": "0175-****-4041",
@@ -975,6 +1159,33 @@ class TestSaaSApi(unittest.TestCase):
         )
         self.assertEqual(patch_cross.status_code, 403)
 
+        # Firm A creates company without default_bank or account_mask -> defaults to BDV
+        multibank_res = self.client.post(
+            "/api/companies",
+            json={
+                "business_name": "EMPRESA MULTIBANCO C.A.",
+                "rif": "J-40999888-7",
+            },
+            headers=firm_a_headers,
+        )
+        self.assertEqual(multibank_res.status_code, 201, multibank_res.text)
+        multibank_created = multibank_res.json()
+        self.assertEqual(multibank_created["firm_id"], self.firm_a_id)
+        self.assertEqual(multibank_created["default_bank"], "BDV")
+        self.assertIsNone(multibank_created["account_mask"])
+
+        # Short default_bank (< 2 chars) must fail validation
+        short_bank_res = self.client.post(
+            "/api/companies",
+            json={
+                "business_name": "EMPRESA INVALIDA C.A.",
+                "rif": "J-40999888-8",
+                "default_bank": "X",
+            },
+            headers=firm_a_headers,
+        )
+        self.assertEqual(short_bank_res.status_code, 422)
+
         # client_company GET /api/companies -> 403
         client_list = self.client.get("/api/companies", headers=client_headers)
         self.assertEqual(client_list.status_code, 403)
@@ -995,16 +1206,24 @@ class TestSaaSApi(unittest.TestCase):
         self.assertEqual(res_bdt.status_code, 200, res_bdt.text)
         body = res_bdt.json()
         self.assertEqual(body["bank_code"], "BDT")
+        self.assertEqual(body["bank_name"], "Banco Digital de los Trabajadores")
         self.assertEqual(body["sudeban_code"], "0175")
+        self.assertEqual(body["account_number"], "0175-****-**-*****4041")
         self.assertEqual(body["transactions_count"], 230)
         self.assertGreater(body["unclassified_rows_count"], 0)
         self.assertEqual(body["totals_summary"]["debits_count"], 154)
         self.assertEqual(body["totals_summary"]["credits_count"], 76)
         self.assertTrue(body["excel_download_url"])
         self.assertTrue(body["pdf_download_url"])
+        self.assertIn("statements-files", self.fake_supabase.buckets)
 
         prefix = f"{self.firm_a_id}/{self.company_a_id}/"
         self.assertEqual(len(self.fake_supabase.statements), 1)
+        self.assertNotIn("bank_name", self.fake_supabase.statements[0])
+        self.assertEqual(
+            self.fake_supabase.statements[0]["totals_summary"].get("account_number"),
+            "0175-****-**-*****4041",
+        )
         stored_keys = list(self.fake_supabase.storage_objects.keys())
         self.assertEqual(len(stored_keys), 2)
         self.assertTrue(all(key.startswith(prefix) for key in stored_keys))
@@ -1025,9 +1244,108 @@ class TestSaaSApi(unittest.TestCase):
             self.assertEqual(res_bdv.status_code, 200, res_bdv.text)
             bdv_body = res_bdv.json()
             self.assertEqual(bdv_body["bank_code"], "BDV")
+            self.assertEqual(bdv_body["bank_name"], "Banco de Venezuela")
             self.assertEqual(bdv_body["sudeban_code"], "0102")
             self.assertEqual(bdv_body["transactions_count"], 603)
             self.assertEqual(len(self.fake_supabase.statements), 2)
+
+            list_res = self.client.get(
+                "/api/statements",
+                params={"company_id": self.company_a_id},
+                headers=firm_a_headers,
+            )
+            self.assertEqual(list_res.status_code, 200, list_res.text)
+            listed = list_res.json()
+            self.assertEqual(len(listed), 2)
+            by_bank = {item["bank_code"]: item for item in listed}
+            self.assertEqual(by_bank["BDT"]["bank_name"], "Banco Digital de los Trabajadores")
+            self.assertEqual(by_bank["BDT"]["account_number"], "0175-****-**-*****4041")
+            self.assertEqual(by_bank["BDV"]["bank_name"], "Banco de Venezuela")
+            self.assertEqual(by_bank["BDV"]["sudeban_code"], "0102")
+
+    def test_process_and_list_statement_hydrates_bdv_account_and_tolerates_bucket_error(self) -> None:
+        from app.schemas.statement import NormalizedTransaction, ParsedStatement, StatementTotalsSummary
+
+        firm_a_headers = self._auth_header(self._mint_rs256_token(self.firm_a_user_id))
+        parsed_bdv = ParsedStatement(
+            bank_code="BDV",
+            bank_name="Banco de Venezuela",
+            sudeban_code="0102",
+            company_name="COMERCIALIZADORA LOS ANDES, C.A.",
+            rif="J-50360949-0",
+            account_number="0102****7885",
+            period_label="OCTUBRE 2026",
+            transactions=[
+                NormalizedTransaction(
+                    row_index=1,
+                    excel_row=8,
+                    tx_date=datetime.date(2026, 10, 1),
+                    reference="0000000000001",
+                    description="PAGOMOVIL OTROS BANCOS",
+                    movement_type="NC",
+                    debit=0.0,
+                    credit=150.0,
+                    category_code="PAGO_MOVIL",
+                    needs_review=False,
+                )
+            ],
+            alerts=[],
+            totals=StatementTotalsSummary(
+                total_credits=150.0,
+                total_debits=0.0,
+                credits_count=1,
+                debits_count=0,
+            ),
+        )
+
+        with (
+            patch("app.routers.statements.parse_uploaded_pdf_bytes", return_value=parsed_bdv),
+            patch.object(
+                self.fake_supabase,
+                "ensure_storage_bucket",
+                side_effect=SupabaseAPIError(status_code=403, message="Bucket inspect denied"),
+            ),
+        ):
+            res_process = self.client.post(
+                "/api/statements/process",
+                headers=firm_a_headers,
+                data={"company_id": self.company_a_id, "period_label": "OCTUBRE 2026"},
+                files={"file": ("bdv_con_cuenta.pdf", b"%PDF-1.4 mock", "application/pdf")},
+            )
+
+        self.assertEqual(res_process.status_code, 200, res_process.text)
+        processed = res_process.json()
+        self.assertEqual(processed["bank_code"], "BDV")
+        self.assertEqual(processed["bank_name"], "Banco de Venezuela")
+        self.assertEqual(processed["sudeban_code"], "0102")
+        self.assertEqual(processed["account_number"], "0102****7885")
+
+        res_list = self.client.get(
+            "/api/statements",
+            params={"company_id": self.company_a_id},
+            headers=firm_a_headers,
+        )
+        self.assertEqual(res_list.status_code, 200, res_list.text)
+        items = res_list.json()
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["bank_name"], "Banco de Venezuela")
+        self.assertEqual(items[0]["sudeban_code"], "0102")
+        self.assertEqual(items[0]["account_number"], "0102****7885")
+
+        with self.assertRaises(SupabaseAPIError) as ctx:
+            self.fake_supabase.insert_statement(
+                {
+                    "firm_id": self.firm_a_id,
+                    "company_id": self.company_a_id,
+                    "bank_code": "BDV",
+                    "bank_name": "Banco de Venezuela",
+                    "period_label": "OCTUBRE 2026",
+                    "original_pdf_filename": "bad.pdf",
+                    "pdf_storage_path": "p",
+                    "excel_storage_path": "e",
+                }
+            )
+        self.assertIn("Unknown column in generated_statements", ctx.exception.message)
 
     def test_process_statement_cross_tenant_blocked(self) -> None:
         firm_a_headers = self._auth_header(self._mint_rs256_token(self.firm_a_user_id))
@@ -1050,7 +1368,6 @@ class TestSaaSApi(unittest.TestCase):
                 "firm_id": self.firm_a_id,
                 "company_id": self.company_a_id,
                 "bank_code": "BDT",
-                "bank_name": "Banco Digital de los Trabajadores",
                 "sudeban_code": "0175",
                 "period_label": "OCTUBRE 2026",
                 "original_pdf_filename": "bdt.pdf",
@@ -1059,7 +1376,13 @@ class TestSaaSApi(unittest.TestCase):
                 "transactions_count": 230,
                 "unclassified_rows_count": 10,
                 "unclassified_rows_detail": [],
-                "totals_summary": {"debits_count": 154, "credits_count": 76},
+                "totals_summary": {
+                    "debits_count": 154,
+                    "credits_count": 76,
+                    "bank_name": "Banco Digital de los Trabajadores",
+                    "account_number": "0175-****-**-*****4041",
+                    "sudeban_code": "0175",
+                },
                 "created_by": self.firm_a_user_id,
             }
         )
@@ -1068,7 +1391,6 @@ class TestSaaSApi(unittest.TestCase):
                 "firm_id": self.firm_b_id,
                 "company_id": self.company_b_id,
                 "bank_code": "BDV",
-                "bank_name": "Banco de Venezuela",
                 "sudeban_code": "0102",
                 "period_label": "OCTUBRE 2026",
                 "original_pdf_filename": "bdv.pdf",
@@ -1093,6 +1415,8 @@ class TestSaaSApi(unittest.TestCase):
         self.assertEqual(res_own_list.status_code, 200)
         self.assertEqual(len(res_own_list.json()), 1)
         self.assertEqual(res_own_list.json()[0]["id"], stmt_a["id"])
+        self.assertEqual(res_own_list.json()[0]["bank_name"], "Banco Digital de los Trabajadores")
+        self.assertEqual(res_own_list.json()[0]["account_number"], "0175-****-**-*****4041")
 
         # Cross-tenant company statements -> 403
         res_cross_list = self.client.get(
@@ -1128,6 +1452,567 @@ class TestSaaSApi(unittest.TestCase):
             headers=firm_a_headers,
         )
         self.assertEqual(res_dl_cross.status_code, 403)
+
+    def test_firm_admin_provisioning_and_user_management(self) -> None:
+        super_headers = self._auth_header(self._mint_rs256_token(self.superadmin_id))
+        firm_headers = self._auth_header(self._mint_rs256_token(self.firm_a_user_id))
+        client_headers = self._auth_header(self._mint_rs256_token(self.client_user_id))
+
+        # 1. Partial admin credentials on POST /api/firms -> 422
+        res_partial = self.client.post(
+            "/api/firms",
+            json={
+                "name": "Firma Incompleta C.A.",
+                "admin_email": "solo@firma.com",
+            },
+            headers=super_headers,
+        )
+        self.assertEqual(res_partial.status_code, 422)
+
+        # Short admin password on POST /api/firms -> 422
+        res_short_pw = self.client.post(
+            "/api/firms",
+            json={
+                "name": "Firma Clave Corta C.A.",
+                "admin_email": "corta@firma.com",
+                "admin_password": "123",
+            },
+            headers=super_headers,
+        )
+        self.assertEqual(res_short_pw.status_code, 422)
+
+        # 2. POST /api/firms with admin_email, admin_password, admin_full_name -> creates firm + accounting_firm profile
+        res_firm_with_admin = self.client.post(
+            "/api/firms",
+            json={
+                "name": "Firma Con Admin C.A.",
+                "rif": "J-40999888-1",
+                "admin_full_name": "Admin Firma Nueva",
+                "admin_email": "admin@firmaconadmin.com",
+                "admin_password": "password123",
+            },
+            headers=super_headers,
+        )
+        self.assertEqual(res_firm_with_admin.status_code, 201, res_firm_with_admin.text)
+        created_firm = res_firm_with_admin.json()
+        self.assertEqual(created_firm["name"], "Firma Con Admin C.A.")
+        self.assertEqual(created_firm["contact_email"], "admin@firmaconadmin.com")
+
+        admin_auth = next(
+            (u for u in self.fake_supabase.auth_users.values() if u.get("email") == "admin@firmaconadmin.com"),
+            None,
+        )
+        self.assertIsNotNone(admin_auth)
+        assert admin_auth is not None
+        admin_profile = self.fake_supabase.get_user_profile(admin_auth["id"])
+        self.assertIsNotNone(admin_profile)
+        assert admin_profile is not None
+        self.assertEqual(admin_profile["role"], "accounting_firm")
+        self.assertEqual(admin_profile["firm_id"], created_firm["id"])
+        self.assertEqual(admin_profile["full_name"], "Admin Firma Nueva")
+
+        # 3. Non-superadmin callers rejected on /api/firms/users -> 403
+        self.assertEqual(self.client.get("/api/firms/users", headers=firm_headers).status_code, 403)
+        self.assertEqual(self.client.get("/api/firms/users", headers=client_headers).status_code, 403)
+        self.assertEqual(
+            self.client.post(
+                "/api/firms/users",
+                json={
+                    "email": "blocked@example.com",
+                    "password": "password123",
+                    "role": "superadmin",
+                },
+                headers=firm_headers,
+            ).status_code,
+            403,
+        )
+
+        # 4. POST /api/firms/users rejects accounting_firm without firm_id -> 422
+        res_missing_firm = self.client.post(
+            "/api/firms/users",
+            json={
+                "email": "sinfirma@example.com",
+                "password": "password123",
+                "role": "accounting_firm",
+            },
+            headers=super_headers,
+        )
+        self.assertEqual(res_missing_firm.status_code, 422)
+
+        # 5. POST /api/firms/users creates superadmin (firm_id=None)
+        res_super = self.client.post(
+            "/api/firms/users",
+            json={
+                "email": "nuevo.super@example.com",
+                "password": "password123",
+                "full_name": "Nuevo SuperAdmin",
+                "role": "superadmin",
+                "firm_id": self.firm_a_id,
+            },
+            headers=super_headers,
+        )
+        self.assertEqual(res_super.status_code, 201, res_super.text)
+        super_body = res_super.json()
+        self.assertEqual(super_body["email"], "nuevo.super@example.com")
+        self.assertEqual(super_body["role"], "superadmin")
+        self.assertIsNone(super_body["firm_id"])
+        self.assertEqual(super_body["full_name"], "Nuevo SuperAdmin")
+
+        # 6. POST /api/firms/users creates accounting_firm bound to firm_a_id
+        res_firm_user = self.client.post(
+            "/api/firms/users",
+            json={
+                "email": "contador2@firmaa.com",
+                "password": "password123",
+                "full_name": "Contador Dos",
+                "role": "accounting_firm",
+                "firm_id": self.firm_a_id,
+            },
+            headers=super_headers,
+        )
+        self.assertEqual(res_firm_user.status_code, 201, res_firm_user.text)
+        firm_user_body = res_firm_user.json()
+        self.assertEqual(firm_user_body["email"], "contador2@firmaa.com")
+        self.assertEqual(firm_user_body["role"], "accounting_firm")
+        self.assertEqual(firm_user_body["firm_id"], self.firm_a_id)
+
+        # 7. GET /api/firms/users lists profiles enriched with email
+        res_list = self.client.get("/api/firms/users", headers=super_headers)
+        self.assertEqual(res_list.status_code, 200, res_list.text)
+        users_list = res_list.json()
+        emails = {item["email"] for item in users_list if item.get("email")}
+        self.assertIn("admin@firmaconadmin.com", emails)
+        self.assertIn("nuevo.super@example.com", emails)
+        self.assertIn("contador2@firmaa.com", emails)
+
+    def test_superadmin_user_update_and_delete(self) -> None:
+        super_headers = self._auth_header(self._mint_rs256_token(self.superadmin_id))
+        firm_headers = self._auth_header(self._mint_rs256_token(self.firm_a_user_id))
+        client_headers = self._auth_header(self._mint_rs256_token(self.client_user_id))
+
+        created_res = self.client.post(
+            "/api/firms/users",
+            json={
+                "email": "editor@firmaa.com",
+                "password": "password123",
+                "full_name": "Editor Inicial",
+                "role": "accounting_firm",
+                "firm_id": self.firm_a_id,
+            },
+            headers=super_headers,
+        )
+        self.assertEqual(created_res.status_code, 201, created_res.text)
+        uid = created_res.json()["id"]
+
+        # Non-superadmin blocked on PATCH and DELETE
+        self.assertEqual(
+            self.client.patch(
+                f"/api/firms/users/{uid}",
+                json={"full_name": "No Auth"},
+                headers=firm_headers,
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.delete(f"/api/firms/users/{uid}", headers=client_headers).status_code,
+            403,
+        )
+
+        # Short password rejected with 422
+        short_pw_res = self.client.patch(
+            f"/api/firms/users/{uid}",
+            json={"password": "123"},
+            headers=super_headers,
+        )
+        self.assertEqual(short_pw_res.status_code, 422)
+
+        # Update email, password, full_name, and firm_id
+        patch_res = self.client.patch(
+            f"/api/firms/users/{uid}",
+            json={
+                "email": "editor.actualizado@firmab.com",
+                "password": "newpassword456",
+                "full_name": "Editor Actualizado",
+                "role": "accounting_firm",
+                "firm_id": self.firm_b_id,
+            },
+            headers=super_headers,
+        )
+        self.assertEqual(patch_res.status_code, 200, patch_res.text)
+        body = patch_res.json()
+        self.assertEqual(body["email"], "editor.actualizado@firmab.com")
+        self.assertEqual(body["full_name"], "Editor Actualizado")
+        self.assertEqual(body["role"], "accounting_firm")
+        self.assertEqual(body["firm_id"], self.firm_b_id)
+        self.assertEqual(self.fake_supabase.auth_users[uid]["email"], "editor.actualizado@firmab.com")
+        self.assertEqual(self.fake_supabase.auth_users[uid]["password"], "newpassword456")
+        self.assertEqual(
+            self.fake_supabase.auth_users[uid]["user_metadata"].get("full_name"),
+            "Editor Actualizado",
+        )
+
+        # Promote to superadmin clears firm_id
+        promote_res = self.client.patch(
+            f"/api/firms/users/{uid}",
+            json={"role": "superadmin"},
+            headers=super_headers,
+        )
+        self.assertEqual(promote_res.status_code, 200, promote_res.text)
+        self.assertEqual(promote_res.json()["role"], "superadmin")
+        self.assertIsNone(promote_res.json()["firm_id"])
+        self.assertEqual(promote_res.json()["email"], "editor.actualizado@firmab.com")
+
+        # Demoting back to accounting_firm without firm_id -> 422
+        demote_missing_firm = self.client.patch(
+            f"/api/firms/users/{uid}",
+            json={"role": "accounting_firm"},
+            headers=super_headers,
+        )
+        self.assertEqual(demote_missing_firm.status_code, 422)
+
+        # Nonexistent user -> 404
+        self.assertEqual(
+            self.client.patch(
+                "/api/firms/users/00000000-0000-0000-0000-000000009999",
+                json={"full_name": "Ghost"},
+                headers=super_headers,
+            ).status_code,
+            404,
+        )
+
+        # Self-delete guard -> 400
+        self_delete_res = self.client.delete(
+            f"/api/firms/users/{self.superadmin_id}",
+            headers=super_headers,
+        )
+        self.assertEqual(self_delete_res.status_code, 400)
+        self.assertIn("SuperAdmin", self_delete_res.json()["detail"])
+
+        # Delete unknown user -> 404
+        self.assertEqual(
+            self.client.delete(
+                "/api/firms/users/00000000-0000-0000-0000-000000009999",
+                headers=super_headers,
+            ).status_code,
+            404,
+        )
+
+        # Delete created user -> 200 and removes auth + profile
+        delete_res = self.client.delete(f"/api/firms/users/{uid}", headers=super_headers)
+        self.assertEqual(delete_res.status_code, 200, delete_res.text)
+        self.assertEqual(delete_res.json(), {"deleted": True, "id": uid})
+        self.assertNotIn(uid, self.fake_supabase.auth_users)
+        self.assertNotIn(uid, self.fake_supabase.profiles)
+
+    def test_superadmin_delete_firm_cascades_all_resources(self) -> None:
+        super_headers = self._auth_header(self._mint_rs256_token(self.superadmin_id))
+        firm_headers = self._auth_header(self._mint_rs256_token(self.firm_a_user_id))
+
+        # Non-superadmin -> 403
+        self.assertEqual(
+            self.client.delete(f"/api/firms/{self.firm_a_id}", headers=firm_headers).status_code,
+            403,
+        )
+        # Missing firm -> 404
+        self.assertEqual(
+            self.client.delete(
+                "/api/firms/99999999-9999-9999-9999-999999999999",
+                headers=super_headers,
+            ).status_code,
+            404,
+        )
+
+        # Provision an auth-backed user for firm A
+        user_res = self.client.post(
+            "/api/firms/users",
+            json={
+                "email": "staff@firmaa.com",
+                "password": "password123",
+                "full_name": "Staff Firma A",
+                "role": "accounting_firm",
+                "firm_id": self.firm_a_id,
+            },
+            headers=super_headers,
+        )
+        self.assertEqual(user_res.status_code, 201)
+        staff_uid = user_res.json()["id"]
+
+        # Seed statements & storage objects for firm A and firm B
+        pdf_a = f"{self.firm_a_id}/{self.company_a_id}/202610/original.pdf"
+        xlsx_a = f"{self.firm_a_id}/{self.company_a_id}/202610/ESTADO.xlsx"
+        pdf_b = f"{self.firm_b_id}/{self.company_b_id}/202610/original.pdf"
+        xlsx_b = f"{self.firm_b_id}/{self.company_b_id}/202610/ESTADO.xlsx"
+        self.fake_supabase.upload_file(pdf_a, b"%PDF-1.4 A", "application/pdf")
+        self.fake_supabase.upload_file(xlsx_a, b"PK\x03\x04 A", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        self.fake_supabase.upload_file(pdf_b, b"%PDF-1.4 B", "application/pdf")
+        self.fake_supabase.upload_file(xlsx_b, b"PK\x03\x04 B", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+        self.fake_supabase.insert_statement(
+            {
+                "firm_id": self.firm_a_id,
+                "company_id": self.company_a_id,
+                "bank_code": "BDT",
+                "period_label": "OCTUBRE 2026",
+                "original_pdf_filename": "a.pdf",
+                "pdf_storage_path": pdf_a,
+                "excel_storage_path": xlsx_a,
+            }
+        )
+        self.fake_supabase.insert_statement(
+            {
+                "firm_id": self.firm_b_id,
+                "company_id": self.company_b_id,
+                "bank_code": "BDV",
+                "period_label": "OCTUBRE 2026",
+                "original_pdf_filename": "b.pdf",
+                "pdf_storage_path": pdf_b,
+                "excel_storage_path": xlsx_b,
+            }
+        )
+
+        del_res = self.client.delete(f"/api/firms/{self.firm_a_id}", headers=super_headers)
+        self.assertEqual(del_res.status_code, 200, del_res.text)
+        self.assertEqual(del_res.json(), {"deleted": True, "id": self.firm_a_id})
+
+        # Firm A + its users + its companies + its statements + its storage files are gone
+        self.assertIsNone(self.fake_supabase.get_firm(self.firm_a_id))
+        self.assertNotIn(staff_uid, self.fake_supabase.auth_users)
+        self.assertNotIn(staff_uid, self.fake_supabase.profiles)
+        self.assertNotIn(self.firm_a_user_id, self.fake_supabase.profiles)
+        self.assertNotIn(self.client_user_id, self.fake_supabase.profiles)
+        self.assertIsNone(self.fake_supabase.get_company(self.company_a_id))
+        self.assertEqual(self.fake_supabase.list_statements_by_firm(self.firm_a_id), [])
+        self.assertNotIn(pdf_a, self.fake_supabase.storage_objects)
+        self.assertNotIn(xlsx_a, self.fake_supabase.storage_objects)
+
+        # Superadmin and Firm B resources remain intact
+        self.assertIn(self.superadmin_id, self.fake_supabase.profiles)
+        self.assertIsNotNone(self.fake_supabase.get_firm(self.firm_b_id))
+        self.assertIsNotNone(self.fake_supabase.get_company(self.company_b_id))
+        self.assertEqual(len(self.fake_supabase.list_statements_by_firm(self.firm_b_id)), 1)
+        self.assertIn(pdf_b, self.fake_supabase.storage_objects)
+        self.assertIn(xlsx_b, self.fake_supabase.storage_objects)
+
+    def test_delete_company_with_tenant_guard_and_storage_cleanup(self) -> None:
+        firm_a_headers = self._auth_header(self._mint_rs256_token(self.firm_a_user_id))
+        client_headers = self._auth_header(self._mint_rs256_token(self.client_user_id))
+        super_headers = self._auth_header(self._mint_rs256_token(self.superadmin_id))
+
+        pdf_a = f"{self.firm_a_id}/{self.company_a_id}/202610/original.pdf"
+        xlsx_a = f"{self.firm_a_id}/{self.company_a_id}/202610/ESTADO.xlsx"
+        pdf_b = f"{self.firm_b_id}/{self.company_b_id}/202610/original.pdf"
+        xlsx_b = f"{self.firm_b_id}/{self.company_b_id}/202610/ESTADO.xlsx"
+        self.fake_supabase.upload_file(pdf_a, b"%PDF A", "application/pdf")
+        self.fake_supabase.upload_file(xlsx_a, b"XLSX A", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        self.fake_supabase.upload_file(pdf_b, b"%PDF B", "application/pdf")
+        self.fake_supabase.upload_file(xlsx_b, b"XLSX B", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+        self.fake_supabase.insert_statement(
+            {
+                "firm_id": self.firm_a_id,
+                "company_id": self.company_a_id,
+                "bank_code": "BDT",
+                "period_label": "OCTUBRE 2026",
+                "original_pdf_filename": "a.pdf",
+                "pdf_storage_path": pdf_a,
+                "excel_storage_path": xlsx_a,
+            }
+        )
+        self.fake_supabase.insert_statement(
+            {
+                "firm_id": self.firm_b_id,
+                "company_id": self.company_b_id,
+                "bank_code": "BDV",
+                "period_label": "OCTUBRE 2026",
+                "original_pdf_filename": "b.pdf",
+                "pdf_storage_path": pdf_b,
+                "excel_storage_path": xlsx_b,
+            }
+        )
+
+        # client_company -> 403
+        self.assertEqual(
+            self.client.delete(
+                f"/api/companies/{self.company_a_id}",
+                headers=client_headers,
+            ).status_code,
+            403,
+        )
+        # Cross-firm -> 403
+        self.assertEqual(
+            self.client.delete(
+                f"/api/companies/{self.company_b_id}",
+                headers=firm_a_headers,
+            ).status_code,
+            403,
+        )
+        # Missing company -> 404
+        self.assertEqual(
+            self.client.delete(
+                "/api/companies/99999999-9999-9999-9999-999999999999",
+                headers=firm_a_headers,
+            ).status_code,
+            404,
+        )
+
+        # Own firm deletes company A -> 200
+        del_a = self.client.delete(f"/api/companies/{self.company_a_id}", headers=firm_a_headers)
+        self.assertEqual(del_a.status_code, 200, del_a.text)
+        self.assertEqual(del_a.json(), {"deleted": True, "id": self.company_a_id})
+        self.assertIsNone(self.fake_supabase.get_company(self.company_a_id))
+        self.assertEqual(self.fake_supabase.list_statements(self.company_a_id), [])
+        self.assertNotIn(pdf_a, self.fake_supabase.storage_objects)
+        self.assertNotIn(xlsx_a, self.fake_supabase.storage_objects)
+
+        # Company B remains intact, and superadmin can delete it
+        self.assertIsNotNone(self.fake_supabase.get_company(self.company_b_id))
+        self.assertIn(pdf_b, self.fake_supabase.storage_objects)
+        del_b = self.client.delete(f"/api/companies/{self.company_b_id}", headers=super_headers)
+        self.assertEqual(del_b.status_code, 200)
+        self.assertIsNone(self.fake_supabase.get_company(self.company_b_id))
+        self.assertNotIn(pdf_b, self.fake_supabase.storage_objects)
+        self.assertNotIn(xlsx_b, self.fake_supabase.storage_objects)
+
+    def test_delete_statement_with_tenant_guard_and_storage_cleanup(self) -> None:
+        firm_a_headers = self._auth_header(self._mint_rs256_token(self.firm_a_user_id))
+        client_headers = self._auth_header(self._mint_rs256_token(self.client_user_id))
+        super_headers = self._auth_header(self._mint_rs256_token(self.superadmin_id))
+
+        pdf_a = f"{self.firm_a_id}/{self.company_a_id}/202610/original.pdf"
+        xlsx_a = f"{self.firm_a_id}/{self.company_a_id}/202610/ESTADO.xlsx"
+        pdf_b = f"{self.firm_b_id}/{self.company_b_id}/202610/original.pdf"
+        xlsx_b = f"{self.firm_b_id}/{self.company_b_id}/202610/ESTADO.xlsx"
+        self.fake_supabase.upload_file(pdf_a, b"%PDF A", "application/pdf")
+        self.fake_supabase.upload_file(xlsx_a, b"XLSX A", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        self.fake_supabase.upload_file(pdf_b, b"%PDF B", "application/pdf")
+        self.fake_supabase.upload_file(xlsx_b, b"XLSX B", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+        stmt_a = self.fake_supabase.insert_statement(
+            {
+                "firm_id": self.firm_a_id,
+                "company_id": self.company_a_id,
+                "bank_code": "BDT",
+                "period_label": "OCTUBRE 2026",
+                "original_pdf_filename": "a.pdf",
+                "pdf_storage_path": pdf_a,
+                "excel_storage_path": xlsx_a,
+            }
+        )
+        stmt_b = self.fake_supabase.insert_statement(
+            {
+                "firm_id": self.firm_b_id,
+                "company_id": self.company_b_id,
+                "bank_code": "BDV",
+                "period_label": "OCTUBRE 2026",
+                "original_pdf_filename": "b.pdf",
+                "pdf_storage_path": pdf_b,
+                "excel_storage_path": xlsx_b,
+            }
+        )
+
+        # client_company -> 403
+        self.assertEqual(
+            self.client.delete(
+                f"/api/statements/{stmt_a['id']}",
+                headers=client_headers,
+            ).status_code,
+            403,
+        )
+        # Cross-firm -> 403
+        self.assertEqual(
+            self.client.delete(
+                f"/api/statements/{stmt_b['id']}",
+                headers=firm_a_headers,
+            ).status_code,
+            403,
+        )
+        # Missing statement -> 404
+        self.assertEqual(
+            self.client.delete(
+                "/api/statements/99999999-9999-9999-9999-999999999999",
+                headers=firm_a_headers,
+            ).status_code,
+            404,
+        )
+
+        # Own statement deletion -> 200 + storage cleanup, company still exists
+        del_a = self.client.delete(f"/api/statements/{stmt_a['id']}", headers=firm_a_headers)
+        self.assertEqual(del_a.status_code, 200, del_a.text)
+        self.assertEqual(del_a.json(), {"deleted": True, "id": stmt_a["id"]})
+        self.assertIsNone(self.fake_supabase.get_statement(stmt_a["id"]))
+        self.assertNotIn(pdf_a, self.fake_supabase.storage_objects)
+        self.assertNotIn(xlsx_a, self.fake_supabase.storage_objects)
+        self.assertIsNotNone(self.fake_supabase.get_company(self.company_a_id))
+
+        # Superadmin can delete statement B
+        del_b = self.client.delete(f"/api/statements/{stmt_b['id']}", headers=super_headers)
+        self.assertEqual(del_b.status_code, 200)
+        self.assertIsNone(self.fake_supabase.get_statement(stmt_b["id"]))
+        self.assertNotIn(pdf_b, self.fake_supabase.storage_objects)
+        self.assertNotIn(xlsx_b, self.fake_supabase.storage_objects)
+
+    def test_supabase_client_crud_storage_and_seed_company_name(self) -> None:
+        from app.core.config import Settings
+        from app.core.supabase_client import SupabaseServiceClient
+        from scripts import seed_supabase as seed_mod
+
+        self.assertEqual(seed_mod.DEMO_COMPANY_NAME, "COMERCIALIZADORA LOS ANDES, C.A.")
+        self.assertNotIn("cyber", seed_mod.DEMO_COMPANY_NAME.lower())
+
+        captured: list[tuple[str, str, str, Any]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            body_raw = request.content.decode("utf-8") if request.content else ""
+            body_json = json.loads(body_raw) if body_raw else None
+            captured.append((request.method, request.url.path, request.url.query.decode("utf-8"), body_json))
+            if request.method == "DELETE" and request.url.path.endswith("/missing-404.pdf"):
+                return httpx.Response(404, json={"message": "Object not found"})
+            if request.method == "DELETE" and request.url.path.endswith("/missing-400.pdf"):
+                return httpx.Response(400, json={"message": "not_found"})
+            if request.method == "DELETE" and request.url.path.endswith("/error-500.pdf"):
+                return httpx.Response(500, json={"message": "Storage unavailable"})
+            if request.method == "GET" and request.url.path == "/rest/v1/generated_statements":
+                return httpx.Response(200, json=[{"id": "s1", "firm_id": "f1"}])
+            if request.method in ("PATCH", "DELETE") and request.url.path.startswith("/rest/v1/"):
+                return httpx.Response(200, json=[{"id": "row-1"}])
+            return httpx.Response(200, json={"id": "row-1", "email": "new@example.com"})
+
+        client = SupabaseServiceClient(
+            settings=Settings(
+                supabase_url="https://example.supabase.co",
+                supabase_anon_key="anon-key",
+                supabase_service_role_key="service-key",
+                supabase_jwt_secret="",
+                storage_bucket="statements-files",
+            ),
+            http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+        )
+
+        client.update_auth_user("u1", email="new@example.com", password="secret123", full_name="New Name")
+        client.update_user_profile("u1", {"role": "superadmin", "firm_id": None})
+        client.delete_user_profile("u1")
+        client.delete_firm("f1")
+        client.delete_company("c1")
+        stmts = client.list_statements_by_firm("f1")
+        self.assertEqual(len(stmts), 1)
+        client.delete_statement("s1")
+        client.delete_storage_file("")
+        client.delete_storage_file("f1/c1/missing-404.pdf")
+        client.delete_storage_file("f1/c1/missing-400.pdf")
+        client.delete_storage_file("f1/c1/ok.pdf")
+        with self.assertRaises(SupabaseAPIError):
+            client.delete_storage_file("f1/c1/error-500.pdf")
+
+        self.assertEqual(captured[0][0:2], ("PUT", "/auth/v1/admin/users/u1"))
+        self.assertEqual(captured[0][3]["email"], "new@example.com")
+        self.assertEqual(captured[1][0:2], ("PATCH", "/rest/v1/user_profiles"))
+        self.assertEqual(captured[2][0:2], ("DELETE", "/rest/v1/user_profiles"))
+        self.assertEqual(captured[3][0:2], ("DELETE", "/rest/v1/accounting_firms"))
+        self.assertEqual(captured[4][0:2], ("DELETE", "/rest/v1/client_companies"))
+        self.assertEqual(captured[5][0:2], ("GET", "/rest/v1/generated_statements"))
+        self.assertIn("firm_id=eq.f1", captured[5][2])
+        self.assertEqual(captured[6][0:2], ("DELETE", "/rest/v1/generated_statements"))
+        self.assertEqual(captured[9][0:2], ("DELETE", "/storage/v1/object/statements-files/f1/c1/ok.pdf"))
 
 
 if __name__ == "__main__":

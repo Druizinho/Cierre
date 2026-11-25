@@ -21,9 +21,13 @@ DEMO_FIRM_NAME = "Firma Contable Demo C.A."
 DEMO_FIRM_RIF = "J-40000000-1"
 DEMO_FIRM_EMAIL = "demo@cierre.local"
 
-DEMO_COMPANY_NAME = "CYBER BROTHER 3000 C.A."
+DEMO_COMPANY_NAME = "COMERCIALIZADORA LOS ANDES, C.A."
 DEMO_COMPANY_RIF = "J-50360949-0"
 DEMO_COMPANY_BANK = "BDV"
+
+SUPERADMIN_EMAIL = "prueba@superadmin.com"
+SUPERADMIN_PASSWORD = "prueba100"
+SUPERADMIN_FULL_NAME = "SuperAdmin Cierre"
 
 
 def _is_missing_table_error(exc: SupabaseAPIError) -> bool:
@@ -115,6 +119,47 @@ def seed_supabase(client: SupabaseServiceClient | None = None) -> int:
         print(f"[INFO] Created demo client company: {demo_company.get('id')} ({DEMO_COMPANY_NAME})")
     else:
         print(f"[INFO] Demo client company already exists: {demo_company.get('id')} ({DEMO_COMPANY_NAME})")
+
+    try:
+        auth_users = supabase.list_auth_users()
+        existing_superadmin = next(
+            (
+                u
+                for u in auth_users
+                if str(u.get("email") or "").strip().lower() == SUPERADMIN_EMAIL.lower()
+            ),
+            None,
+        )
+        if existing_superadmin is not None:
+            uid = str(existing_superadmin["id"])
+            supabase.update_auth_user(
+                uid,
+                password=SUPERADMIN_PASSWORD,
+                email_confirm=True,
+                full_name=SUPERADMIN_FULL_NAME,
+            )
+        else:
+            created_user = supabase.create_auth_user(
+                email=SUPERADMIN_EMAIL,
+                password=SUPERADMIN_PASSWORD,
+                full_name=SUPERADMIN_FULL_NAME,
+                email_confirm=True,
+            )
+            uid = str(created_user["id"])
+
+        supabase.upsert_user_profile(
+            {
+                "id": uid,
+                "role": "superadmin",
+                "full_name": SUPERADMIN_FULL_NAME,
+                "firm_id": None,
+                "company_id": None,
+            }
+        )
+        print(f"[OK] Superadmin profile ready: {SUPERADMIN_EMAIL} (id={uid})")
+    except SupabaseAPIError as exc:
+        print(f"[ERROR] Failed to seed superadmin user '{SUPERADMIN_EMAIL}': HTTP {exc.status_code} - {exc.message}")
+        return 1
 
     return 0
 

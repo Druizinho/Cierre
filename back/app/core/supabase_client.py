@@ -135,6 +135,124 @@ class SupabaseServiceClient:
         )
         return _first_or_none(payload)
 
+    def list_auth_users(self, page: int = 1, per_page: int = 200) -> list[dict[str, Any]]:
+        payload = self._request(
+            "GET",
+            "/auth/v1/admin/users",
+            headers=self._service_headers(),
+            params={"page": str(page), "per_page": str(per_page)},
+        )
+        if isinstance(payload, dict):
+            users = payload.get("users", [])
+            return users if isinstance(users, list) else []
+        if isinstance(payload, list):
+            return payload
+        return []
+
+    def create_auth_user(
+        self,
+        email: str,
+        password: str,
+        full_name: str | None = None,
+        email_confirm: bool = True,
+    ) -> dict[str, Any]:
+        json_body: dict[str, Any] = {
+            "email": email,
+            "password": password,
+            "email_confirm": email_confirm,
+            "user_metadata": {"full_name": full_name} if full_name else {},
+        }
+        payload = self._request(
+            "POST",
+            "/auth/v1/admin/users",
+            headers=self._service_headers(),
+            json=json_body,
+        )
+        return payload if isinstance(payload, dict) else {}
+
+    def update_auth_user(
+        self,
+        user_id: str,
+        *,
+        email: str | None = None,
+        password: str | None = None,
+        email_confirm: bool | None = None,
+        full_name: str | None = None,
+    ) -> dict[str, Any]:
+        json_body: dict[str, Any] = {}
+        if email is not None:
+            json_body["email"] = email
+        if password is not None:
+            json_body["password"] = password
+        if email_confirm is not None:
+            json_body["email_confirm"] = email_confirm
+        if full_name is not None:
+            json_body["user_metadata"] = {"full_name": full_name}
+
+        encoded_id = quote(user_id, safe="")
+        payload = self._request(
+            "PUT",
+            f"/auth/v1/admin/users/{encoded_id}",
+            headers=self._service_headers(),
+            json=json_body,
+        )
+        return payload if isinstance(payload, dict) else {}
+
+    def delete_auth_user(self, user_id: str) -> None:
+        encoded_id = quote(user_id, safe="")
+        self._request(
+            "DELETE",
+            f"/auth/v1/admin/users/{encoded_id}",
+            headers=self._service_headers(),
+        )
+
+    def update_user_profile(self, user_id: str, data: dict[str, Any]) -> dict[str, Any] | None:
+        payload = self._request(
+            "PATCH",
+            "/rest/v1/user_profiles",
+            headers=self._service_headers({"Prefer": "return=representation"}),
+            params={"id": f"eq.{user_id}"},
+            json=data,
+        )
+        return _first_or_none(payload)
+
+    def delete_user_profile(self, user_id: str) -> None:
+        self._request(
+            "DELETE",
+            "/rest/v1/user_profiles",
+            headers=self._service_headers(),
+            params={"id": f"eq.{user_id}"},
+        )
+
+    def list_user_profiles(self) -> list[dict[str, Any]]:
+        payload = self._request(
+            "GET",
+            "/rest/v1/user_profiles",
+            params={"select": "*", "order": "created_at.desc"},
+        )
+        return payload if isinstance(payload, list) else []
+
+    def create_user_profile(self, data: dict[str, Any]) -> dict[str, Any]:
+        payload = self._request(
+            "POST",
+            "/rest/v1/user_profiles",
+            headers=self._service_headers({"Prefer": "return=representation"}),
+            json=data,
+        )
+        return _first_or_none(payload) or {}
+
+    def upsert_user_profile(self, data: dict[str, Any]) -> dict[str, Any]:
+        payload = self._request(
+            "POST",
+            "/rest/v1/user_profiles",
+            headers=self._service_headers(
+                {"Prefer": "resolution=merge-duplicates,return=representation"}
+            ),
+            params={"on_conflict": "id"},
+            json=data,
+        )
+        return _first_or_none(payload) or {}
+
     def list_firms(self) -> list[dict[str, Any]]:
         payload = self._request(
             "GET",
@@ -167,6 +285,15 @@ class SupabaseServiceClient:
             headers=self._service_headers({"Prefer": "return=representation"}),
             params={"id": f"eq.{firm_id}"},
             json=data,
+        )
+        return _first_or_none(payload)
+
+    def delete_firm(self, firm_id: str) -> dict[str, Any] | None:
+        payload = self._request(
+            "DELETE",
+            "/rest/v1/accounting_firms",
+            headers=self._service_headers({"Prefer": "return=representation"}),
+            params={"id": f"eq.{firm_id}"},
         )
         return _first_or_none(payload)
 
@@ -208,6 +335,15 @@ class SupabaseServiceClient:
         )
         return _first_or_none(payload)
 
+    def delete_company(self, company_id: str) -> dict[str, Any] | None:
+        payload = self._request(
+            "DELETE",
+            "/rest/v1/client_companies",
+            headers=self._service_headers({"Prefer": "return=representation"}),
+            params={"id": f"eq.{company_id}"},
+        )
+        return _first_or_none(payload)
+
     def insert_statement(self, data: dict[str, Any]) -> dict[str, Any]:
         payload = self._request(
             "POST",
@@ -232,11 +368,28 @@ class SupabaseServiceClient:
         )
         return payload if isinstance(payload, list) else []
 
+    def list_statements_by_firm(self, firm_id: str) -> list[dict[str, Any]]:
+        payload = self._request(
+            "GET",
+            "/rest/v1/generated_statements",
+            params={"select": "*", "firm_id": f"eq.{firm_id}", "order": "created_at.desc"},
+        )
+        return payload if isinstance(payload, list) else []
+
     def get_statement(self, statement_id: str) -> dict[str, Any] | None:
         payload = self._request(
             "GET",
             "/rest/v1/generated_statements",
             params={"id": f"eq.{statement_id}", "select": "*"},
+        )
+        return _first_or_none(payload)
+
+    def delete_statement(self, statement_id: str) -> dict[str, Any] | None:
+        payload = self._request(
+            "DELETE",
+            "/rest/v1/generated_statements",
+            headers=self._service_headers({"Prefer": "return=representation"}),
+            params={"id": f"eq.{statement_id}"},
         )
         return _first_or_none(payload)
 
@@ -280,6 +433,25 @@ class SupabaseServiceClient:
             content=file_bytes,
         )
         return clean_path
+
+    def delete_storage_file(self, storage_path: str, bucket: str | None = None) -> None:
+        if not storage_path:
+            return
+        target_bucket = (bucket or self.settings.storage_bucket).strip()
+        clean_path = storage_path.lstrip("/")
+        if not clean_path:
+            return
+        encoded_bucket = quote(target_bucket, safe="")
+        encoded_path = quote(clean_path, safe="/")
+        try:
+            self._request(
+                "DELETE",
+                f"/storage/v1/object/{encoded_bucket}/{encoded_path}",
+                headers=self._service_headers(),
+            )
+        except SupabaseAPIError as exc:
+            if exc.status_code not in (400, 404):
+                raise
 
     def create_signed_url(self, storage_path: str, expires_in: int | None = None) -> str:
         bucket = self.settings.storage_bucket.strip()

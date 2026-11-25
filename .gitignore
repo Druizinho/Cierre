@@ -12,11 +12,13 @@ node_modules/
 dist/
 dist-ssr/
 *.local
+*.tsbuildinfo
 
 # Environment & Secrets
 .env
 .env.*
 !.env.example
+!**/.env.example
 
 # Sensitive client PDFs and local samples
 samples/

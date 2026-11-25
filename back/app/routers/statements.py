@@ -38,6 +38,28 @@ XLSX_MEDIA_TYPE = (
 )
 
 
+_BANK_NAMES: dict[str, str] = {
+    "BDV": "Banco de Venezuela",
+    "BDT": "Banco Digital de los Trabajadores",
+}
+_SUDEBAN_CODES: dict[str, str] = {"BDV": "0102", "BDT": "0175"}
+
+
+def _hydrate_statement_row(row: dict[str, Any]) -> dict[str, Any]:
+    """Fill bank_name, sudeban_code and account_number from totals_summary or bank maps."""
+    totals_raw = row.get("totals_summary") if isinstance(row.get("totals_summary"), dict) else {}
+    bank_code = str(row.get("bank_code") or "").upper()
+    hydrated = dict(row)
+    hydrated["bank_name"] = (
+        row.get("bank_name") or totals_raw.get("bank_name") or _BANK_NAMES.get(bank_code) or bank_code
+    )
+    hydrated["sudeban_code"] = (
+        row.get("sudeban_code") or totals_raw.get("sudeban_code") or _SUDEBAN_CODES.get(bank_code)
+    )
+    hydrated["account_number"] = row.get("account_number") or totals_raw.get("account_number")
+    return hydrated
+
+
 def _safe_filename(raw: str) -> str:
     cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", raw).strip("_")
     return cleaned or "estado_de_cuenta"
@@ -173,6 +195,11 @@ if FASTAPI_AVAILABLE:
         excel_storage_path = f"{folder}/ESTADO_DE_CUENTA_{rif_slug}_{bank_slug}_{period_slug}.xlsx"
 
         try:
+            supabase.ensure_storage_bucket()
+        except Exception:
+            pass
+
+        try:
             supabase.upload_file(pdf_storage_path, pdf_bytes, content_type="application/pdf")
             supabase.upload_file(excel_storage_path, xlsx_bytes, content_type=XLSX_MEDIA_TYPE)
         except SupabaseAPIError as exc:
@@ -182,11 +209,14 @@ if FASTAPI_AVAILABLE:
             ) from exc
 
         alerts_list = statement.alerts
+        totals_payload = statement.totals.model_dump(mode="json")
+        totals_payload["bank_name"] = statement.bank_name
+        totals_payload["account_number"] = statement.account_number
+        totals_payload["sudeban_code"] = statement.sudeban_code
         record_payload = {
             "firm_id": firm_id_str,
             "company_id": company_id,
             "bank_code": statement.bank_code,
-            "bank_name": statement.bank_name,
             "sudeban_code": statement.sudeban_code,
             "period_label": clean_period,
             "original_pdf_filename": filename,
@@ -195,7 +225,7 @@ if FASTAPI_AVAILABLE:
             "transactions_count": len(statement.transactions),
             "unclassified_rows_count": len(alerts_list),
             "unclassified_rows_detail": [item.model_dump(mode="json") for item in alerts_list],
-            "totals_summary": statement.totals.model_dump(mode="json"),
+            "totals_summary": totals_payload,
             "created_by": current_user.id,
         }
 
@@ -206,8 +236,11 @@ if FASTAPI_AVAILABLE:
         except SupabaseAPIError as exc:
             raise HTTPException(status_code=502, detail=exc.message) from exc
 
+        hydrated = _hydrate_statement_row(inserted)
+        hydrated["bank_name"] = inserted.get("bank_name") or statement.bank_name or hydrated["bank_name"]
+        hydrated["account_number"] = hydrated.get("account_number") or statement.account_number or None
         response_data = {
-            **inserted,
+            **hydrated,
             "excel_download_url": excel_url,
             "pdf_download_url": pdf_url,
         }
@@ -237,7 +270,7 @@ if FASTAPI_AVAILABLE:
         except SupabaseAPIError as exc:
             raise HTTPException(status_code=502, detail=exc.message) from exc
 
-        return [GeneratedStatementResponse(**row) for row in rows]
+        return [GeneratedStatementResponse(**_hydrate_statement_row(row)) for row in rows]
 
     @router.get("/{statement_id}/download", response_model=StatementDownloadResponse)
     def download_statement(
@@ -278,5 +311,35 @@ if FASTAPI_AVAILABLE:
             signed_url=signed_url,
             expires_in=get_settings().signed_url_expires_in,
         )
+
+    @router.delete("/{statement_id}")
+    def delete_statement(
+        statement_id: str,
+        current_user: AuthenticatedUser = Depends(require_accounting_firm),
+        supabase: SupabaseServiceClient = Depends(get_supabase_client),
+    ) -> dict[str, Any]:
+        """Delete a generated statement record and its PDF/Excel storage files."""
+        try:
+            statement = supabase.get_statement(statement_id)
+        except SupabaseAPIError as exc:
+            raise HTTPException(status_code=502, detail=exc.message) from exc
+
+        if statement is None:
+            raise HTTPException(status_code=404, detail="Estado de cuenta no encontrado.")
+
+        if current_user.role == "accounting_firm" and str(statement.get("firm_id")) != str(current_user.firm_id):
+            raise HTTPException(
+                status_code=403,
+                detail="No tiene permisos sobre este estado de cuenta.",
+            )
+
+        try:
+            supabase.delete_storage_file(statement.get("pdf_storage_path") or "")
+            supabase.delete_storage_file(statement.get("excel_storage_path") or "")
+            supabase.delete_statement(statement_id)
+        except SupabaseAPIError as exc:
+            raise HTTPException(status_code=502, detail=exc.message) from exc
+
+        return {"deleted": True, "id": statement_id}
 else:
     router = None

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 
+from app.core.config import get_settings, parse_cors_origins
 from app.routers.companies import router as companies_router
 from app.routers.firms import router as firms_router
 from app.routers.statements import router as statements_router
@@ -39,11 +40,7 @@ def create_app():
         description="API para extraccion, clasificacion y exportacion a Excel de estados de cuenta.",
     )
 
-    raw_origins = os.getenv(
-        "CORS_ORIGINS",
-        "http://localhost:5173,http://127.0.0.1:5173",
-    )
-    allow_origins = [origin.strip() for origin in raw_origins.split(",") if origin.strip()]
+    allow_origins = parse_cors_origins(os.getenv("CORS_ORIGINS") or get_settings().cors_origins)
 
     application.add_middleware(
         CORSMiddleware,

@@ -103,6 +103,35 @@ class FirmCreate(BaseModel):
     rif: str | None = None
     contact_email: str | None = None
     is_active: bool = True
+    admin_full_name: str | None = None
+    admin_email: str | None = None
+    admin_password: str | None = None
+
+
+class UserProfileCreate(BaseModel):
+    email: str = Field(..., min_length=3)
+    password: str = Field(..., min_length=6)
+    full_name: str | None = None
+    role: Literal["superadmin", "accounting_firm"] = "accounting_firm"
+    firm_id: str | None = None
+
+
+class UserProfileUpdate(BaseModel):
+    email: str | None = None
+    password: str | None = None
+    full_name: str | None = None
+    role: Literal["superadmin", "accounting_firm"] | None = None
+    firm_id: str | None = None
+
+
+class UserProfileResponse(BaseModel):
+    id: str
+    email: str | None = None
+    full_name: str | None = None
+    role: str
+    firm_id: str | None = None
+    company_id: str | None = None
+    created_at: str | None = None
 
 
 class FirmUpdate(BaseModel):
@@ -124,7 +153,7 @@ class FirmResponse(BaseModel):
 class CompanyCreate(BaseModel):
     business_name: str = Field(..., min_length=1)
     rif: str = Field(..., min_length=1)
-    default_bank: str = "BDV"
+    default_bank: str = Field(default="BDV", min_length=2)
     account_mask: str | None = None
     is_active: bool = True
     firm_id: str | None = None
@@ -156,6 +185,7 @@ class GeneratedStatementResponse(BaseModel):
     bank_code: str
     bank_name: str | None = None
     sudeban_code: str | None = None
+    account_number: str | None = None
     period_label: str
     original_pdf_filename: str
     pdf_storage_path: str

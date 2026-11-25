@@ -9,6 +9,17 @@ from pathlib import Path
 import dotenv
 
 _ENV_LOADED = False
+DEFAULT_CORS_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173"
+
+
+def parse_cors_origins(raw: str | None) -> list[str]:
+    """Parse comma-separated CORS origins, stripping whitespace and trailing slashes."""
+    if raw is not None:
+        cleaned = [origin.strip().rstrip("/") for origin in raw.split(",")]
+        origins = [origin for origin in cleaned if origin]
+        if origins:
+            return origins
+    return [origin.strip().rstrip("/") for origin in DEFAULT_CORS_ORIGINS.split(",") if origin.strip()]
 
 
 def _ensure_env_loaded() -> None:
@@ -41,12 +52,16 @@ class Settings:
     supabase_service_role_key: str
     supabase_jwt_secret: str
     storage_bucket: str = "statements-files"
-    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    cors_origins: str = DEFAULT_CORS_ORIGINS
     signed_url_expires_in: int = 3600
 
     @property
     def jwks_url(self) -> str:
         return f"{self.supabase_url.rstrip('/')}/auth/v1/.well-known/jwks.json"
+
+    @property
+    def cors_origins_list(self) -> list[str]:
+        return parse_cors_origins(self.cors_origins)
 
 
 def get_settings() -> Settings:
@@ -60,10 +75,7 @@ def get_settings() -> Settings:
         signed_url_expires_in = 3600
 
     storage_bucket = os.getenv("STORAGE_BUCKET", "statements-files").strip() or "statements-files"
-    cors_origins = (
-        os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").strip()
-        or "http://localhost:5173,http://127.0.0.1:5173"
-    )
+    cors_origins = ",".join(parse_cors_origins(os.getenv("CORS_ORIGINS", DEFAULT_CORS_ORIGINS)))
 
     return Settings(
         supabase_url=os.getenv("SUPABASE_URL", "").strip(),
