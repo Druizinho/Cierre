@@ -1,5 +1,11 @@
-import axios from 'axios';
+import axios, {
+  AxiosError,
+  CanceledError,
+  type GenericAbortSignal,
+  type InternalAxiosRequestConfig,
+} from 'axios';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { beginWakeUpRequest, endWakeUpRequest } from './wakeupTracker';
 import type {
   CompanyCreatePayload,
   CompanyResponse,
@@ -50,22 +56,173 @@ export function getAuthToken(): string | null {
   return currentAuthToken;
 }
 
-apiClient.interceptors.request.use(async (config) => {
-  if (!currentAuthToken && isSupabaseConfigured) {
-    try {
-      const { data } = await supabase.auth.getSession();
-      if (data?.session?.access_token) {
-        currentAuthToken = data.session.access_token;
+export const COLD_START_MAX_RETRIES = 2;
+export const COLD_START_RETRY_DELAY_MS = 1_500;
+
+const RETRYABLE_COLD_START_STATUSES = new Set([502, 503, 504]);
+const NON_RETRYABLE_ERROR_CODES = new Set(['ERR_CANCELED', 'ECONNABORTED', 'ETIMEDOUT']);
+
+interface WakeUpAxiosRequestConfig extends InternalAxiosRequestConfig {
+  _wakeUpId?: symbol;
+  _coldStartRetryCount?: number;
+}
+
+function createAbortError(config: WakeUpAxiosRequestConfig): CanceledError<unknown> {
+  return new CanceledError('canceled', config);
+}
+
+function isRetryableColdStartError(
+  error: unknown,
+  config: WakeUpAxiosRequestConfig | undefined,
+): boolean {
+  if (!config) {
+    return false;
+  }
+  if (!axios.isAxiosError(error)) {
+    return false;
+  }
+  if (axios.isCancel(error)) {
+    return false;
+  }
+  if (config.signal?.aborted) {
+    return false;
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return false;
+  }
+
+  const method = config.method?.toUpperCase();
+  if (method !== 'GET' && method !== 'HEAD') {
+    return false;
+  }
+
+  const retryCount = config._coldStartRetryCount ?? 0;
+  if (retryCount >= COLD_START_MAX_RETRIES) {
+    return false;
+  }
+
+  const code = error.code;
+  if (typeof code === 'string' && NON_RETRYABLE_ERROR_CODES.has(code)) {
+    return false;
+  }
+
+  if (!error.response) {
+    return true;
+  }
+
+  const status = error.response.status;
+  return typeof status === 'number' && RETRYABLE_COLD_START_STATUSES.has(status);
+}
+
+function sleepWithAbort(
+  delayMs: number,
+  signal: GenericAbortSignal | undefined,
+  config: WakeUpAxiosRequestConfig,
+): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(createAbortError(config));
+  }
+
+  return new Promise<void>((resolve, reject) => {
+    let settled = false;
+
+    const cleanup = () => {
+      if (signal?.removeEventListener) {
+        signal.removeEventListener('abort', onAbort);
       }
-    } catch {
-      // Proceed without token if session hydration fails.
+    };
+
+    const onAbort = () => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      cleanup();
+      reject(createAbortError(config));
+    };
+
+    const timer = setTimeout(() => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      resolve();
+    }, delayMs);
+
+    if (signal?.addEventListener) {
+      signal.addEventListener('abort', onAbort, { once: true });
     }
-  }
-  if (currentAuthToken) {
-    config.headers.set('Authorization', `Bearer ${currentAuthToken}`);
-  }
-  return config;
-});
+  });
+}
+
+apiClient.interceptors.request.use(
+  async (rawConfig) => {
+    const config = rawConfig as WakeUpAxiosRequestConfig;
+    try {
+      if (!currentAuthToken && isSupabaseConfigured) {
+        try {
+          const { data } = await supabase.auth.getSession();
+          if (data?.session?.access_token) {
+            currentAuthToken = data.session.access_token;
+          }
+        } catch {
+          // Proceed without token if session hydration fails.
+        }
+      }
+      if (currentAuthToken) {
+        config.headers.set('Authorization', `Bearer ${currentAuthToken}`);
+      }
+      config._wakeUpId ??= beginWakeUpRequest();
+      return config;
+    } catch (error) {
+      endWakeUpRequest(config._wakeUpId);
+      throw error;
+    }
+  },
+  (error: unknown) => {
+    const config = (error as { config?: WakeUpAxiosRequestConfig } | null | undefined)?.config;
+    endWakeUpRequest(config?._wakeUpId);
+    return Promise.reject(error);
+  },
+);
+
+apiClient.interceptors.response.use(
+  (response) => {
+    const config = response.config as WakeUpAxiosRequestConfig | undefined;
+    endWakeUpRequest(config?._wakeUpId);
+    return response;
+  },
+  async (error: unknown) => {
+    const config = (error as Partial<AxiosError> | null | undefined)?.config as
+      | WakeUpAxiosRequestConfig
+      | undefined;
+
+    if (!isRetryableColdStartError(error, config) || !config) {
+      endWakeUpRequest(config?._wakeUpId);
+      return Promise.reject(error);
+    }
+
+    const nextRetryCount = (config._coldStartRetryCount ?? 0) + 1;
+    config._coldStartRetryCount = nextRetryCount;
+    const delayMs = COLD_START_RETRY_DELAY_MS * nextRetryCount;
+
+    try {
+      await sleepWithAbort(delayMs, config.signal, config);
+    } catch (abortError) {
+      endWakeUpRequest(config._wakeUpId);
+      return Promise.reject(abortError);
+    }
+
+    if (config.signal?.aborted) {
+      endWakeUpRequest(config._wakeUpId);
+      return Promise.reject(createAbortError(config));
+    }
+
+    return apiClient.request(config);
+  },
+);
 
 export const firmsApi = {
   async listFirms(): Promise<FirmResponse[]> {

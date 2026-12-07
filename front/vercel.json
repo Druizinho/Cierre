@@ -1,8 +1,31 @@
 {
+  "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
     {
-      "source": "/(.*)",
+      "source": "/((?!api/).*)",
       "destination": "/index.html"
     }
-  ]
+  ],
+  "functions": {
+    "api/wakeup.ts": {
+      "maxDuration": 60,
+      "experimentalTriggers": [
+        {
+          "type": "schedule/v1beta"
+        }
+      ]
+    }
+  },
+  "schedules": {
+    "render-wakeup-morning": {
+      "schedule": "0 7 * * *",
+      "timezone": "America/Caracas",
+      "function": "api/wakeup"
+    },
+    "render-wakeup-midday": {
+      "schedule": "0 13 * * *",
+      "timezone": "America/Caracas",
+      "function": "api/wakeup"
+    }
+  }
 }

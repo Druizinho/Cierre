@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AppHeader } from './components/AppHeader';
+import { WakeUpLoader } from './components/WakeUpLoader';
 import { LoginPage } from './pages/LoginPage';
 import { SuperAdminPage } from './pages/SuperAdminPage';
 import { CompaniesPage } from './pages/CompaniesPage';
@@ -93,35 +94,38 @@ function RootRedirect() {
 
 export function AppRoutes() {
   return (
-    <Routes>
-      <Route path="/" element={<RootRedirect />} />
-      <Route path="/login" element={<PublicLoginRoute />} />
-      <Route
-        path="/admin"
-        element={
-          <ProtectedRoute allowedRoles={['superadmin']}>
-            <SuperAdminPage />
-          </ProtectedRoute>
-        }
-      />
-      <Route
-        path="/companies"
-        element={
-          <ProtectedRoute allowedRoles={['accounting_firm', 'superadmin']}>
-            <CompaniesPage />
-          </ProtectedRoute>
-        }
-      />
-      <Route
-        path="/companies/:id"
-        element={
-          <ProtectedRoute allowedRoles={['accounting_firm', 'superadmin']}>
-            <CompanyWorkspace />
-          </ProtectedRoute>
-        }
-      />
-      <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+    <>
+      <Routes>
+        <Route path="/" element={<RootRedirect />} />
+        <Route path="/login" element={<PublicLoginRoute />} />
+        <Route
+          path="/admin"
+          element={
+            <ProtectedRoute allowedRoles={['superadmin']}>
+              <SuperAdminPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/companies"
+          element={
+            <ProtectedRoute allowedRoles={['accounting_firm', 'superadmin']}>
+              <CompaniesPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/companies/:id"
+          element={
+            <ProtectedRoute allowedRoles={['accounting_firm', 'superadmin']}>
+              <CompanyWorkspace />
+            </ProtectedRoute>
+          }
+        />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+      <WakeUpLoader />
+    </>
   );
 }
 

@@ -550,6 +550,68 @@ button:disabled,
   border-color: var(--color-warning-border);
 }
 
+.wakeup-banner-region {
+  position: fixed;
+  right: var(--space-4);
+  bottom: var(--space-4);
+  z-index: 50;
+  max-width: min(420px, calc(100vw - 2 * var(--space-4)));
+  pointer-events: none;
+}
+
+.wakeup-banner {
+  pointer-events: auto;
+  align-items: flex-start;
+  background-color: var(--bg-surface);
+  background-image: linear-gradient(var(--color-warning-bg), var(--color-warning-bg));
+  box-shadow: var(--shadow-md);
+}
+
+.wakeup-banner-content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.wakeup-banner-title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-warning);
+  line-height: 1.35;
+}
+
+.wakeup-banner-description {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.wakeup-spinner {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--color-warning);
+  animation: wakeup-spin 1s linear infinite;
+}
+
+@keyframes wakeup-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 639px) {
+  .wakeup-banner-region {
+    left: var(--space-4);
+    right: var(--space-4);
+    bottom: var(--space-4);
+    max-width: none;
+  }
+}
+
 .skeleton {
   display: block;
   background-color: var(--bg-subtle);
@@ -599,5 +661,9 @@ button:not(:disabled):active,
   .toggle-switch:not(:disabled):active,
   .chip:not(:disabled):active {
     transform: none;
+  }
+
+  .wakeup-spinner {
+    animation: none;
   }
 }
