@@ -39,6 +39,100 @@ if str(BACK_DIR) not in sys.path:
     sys.path.insert(0, str(BACK_DIR))
 
 
+from starlette.formparsers import MultiPartParser as StarletteMultiPartParser
+
+# Keep large sample PDF uploads (e.g. 7.3 MB BDV PDF) in memory so Starlette's
+# UploadFile does not shell out to anyio worker threads during sync ASGI tests.
+StarletteMultiPartParser.spool_max_size = 50 * 1024 * 1024
+
+
+class _SyncASGITransport(httpx.BaseTransport):
+    """Synchronous in-process ASGI transport avoiding anyio BlockingPortal socketpair deadlocks."""
+
+    def __init__(self, asgi_app: Any) -> None:
+        self.asgi_app = asgi_app
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        import anyio.to_thread
+
+        body = request.read()
+        raw_path = request.url.raw_path
+        path_bytes, _, query_bytes = raw_path.partition(b"?")
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": request.method,
+            "scheme": request.url.scheme or "http",
+            "path": request.url.path,
+            "raw_path": path_bytes,
+            "query_string": query_bytes,
+            "headers": [(k.lower(), v) for k, v in request.headers.raw],
+            "server": (request.url.host or "testserver", request.url.port or 80),
+            "client": ("testclient", 50000),
+        }
+
+        async def _invoke() -> tuple[int, list[tuple[bytes, bytes]], bytes]:
+            response_status = 500
+            response_headers: list[tuple[bytes, bytes]] = []
+            body_chunks: list[bytes] = []
+            body_sent = False
+
+            async def receive() -> dict[str, Any]:
+                nonlocal body_sent
+                if not body_sent:
+                    body_sent = True
+                    return {"type": "http.request", "body": body, "more_body": False}
+                return {"type": "http.disconnect"}
+
+            async def send(message: dict[str, Any]) -> None:
+                nonlocal response_status, response_headers
+                msg_type = message.get("type")
+                if msg_type == "http.response.start":
+                    response_status = int(message["status"])
+                    response_headers = list(message.get("headers", []))
+                elif msg_type == "http.response.body":
+                    chunk = message.get("body", b"")
+                    if chunk:
+                        body_chunks.append(chunk)
+
+            await self.asgi_app(scope, receive, send)
+            return response_status, response_headers, b"".join(body_chunks)
+
+        async def _inline_run_sync(
+            func: Callable[..., Any], *args: Any, **kwargs: Any
+        ) -> Any:
+            return func(*args)
+
+        original_run_sync = anyio.to_thread.run_sync
+        anyio.to_thread.run_sync = _inline_run_sync  # type: ignore[assignment]
+        coro = _invoke()
+        try:
+            coro.send(None)
+        except StopIteration as stop:
+            status_code, raw_headers, response_body = stop.value
+        else:
+            coro.close()
+            raise RuntimeError("ASGI coroutine yielded unexpectedly in sync test transport.")
+        finally:
+            anyio.to_thread.run_sync = original_run_sync
+
+        return httpx.Response(
+            status_code=status_code,
+            headers=raw_headers,
+            content=response_body,
+            request=request,
+        )
+
+
+class _SyncTestClient(httpx.Client):
+    """Drop-in synchronous TestClient over _SyncASGITransport without OS socketpair."""
+
+    def __init__(self, asgi_app: Any, base_url: str = "http://testserver") -> None:
+        super().__init__(transport=_SyncASGITransport(asgi_app), base_url=base_url)
+        self.app = asgi_app
+
+
 def _ensure_fastapi_compat_shim() -> None:
     """Register a Starlette-backed FastAPI compatibility shim if fastapi is not installed."""
     try:
@@ -48,90 +142,14 @@ def _ensure_fastapi_compat_shim() -> None:
     except ModuleNotFoundError:
         pass
 
-    import httpx
     from pydantic import BaseModel, ValidationError
     from starlette import status as starlette_status
     from starlette.applications import Starlette
     from starlette.datastructures import UploadFile as StarletteUploadFile
-    from starlette.formparsers import MultiPartParser as StarletteMultiPartParser
     from starlette.middleware.cors import CORSMiddleware as StarletteCORSMiddleware
     from starlette.requests import Request
     from starlette.responses import JSONResponse as StarletteJSONResponse
     from starlette.responses import Response as StarletteResponse
-
-    # Keep large sample PDF uploads (e.g. 7.3 MB BDV PDF) in memory so Starlette's
-    # UploadFile does not shell out to anyio worker threads during sync ASGI tests.
-    StarletteMultiPartParser.spool_max_size = 50 * 1024 * 1024
-
-    class _SyncASGITransport(httpx.BaseTransport):
-        def __init__(self, asgi_app: Any) -> None:
-            self.asgi_app = asgi_app
-
-        def handle_request(self, request: httpx.Request) -> httpx.Response:
-            body = request.read()
-            raw_path = request.url.raw_path
-            path_bytes, _, query_bytes = raw_path.partition(b"?")
-            scope = {
-                "type": "http",
-                "asgi": {"version": "3.0"},
-                "http_version": "1.1",
-                "method": request.method,
-                "scheme": request.url.scheme or "http",
-                "path": request.url.path,
-                "raw_path": path_bytes,
-                "query_string": query_bytes,
-                "headers": [(k.lower(), v) for k, v in request.headers.raw],
-                "server": (request.url.host or "testserver", request.url.port or 80),
-                "client": ("testclient", 50000),
-            }
-
-            async def _invoke() -> tuple[int, list[tuple[bytes, bytes]], bytes]:
-                response_status = 500
-                response_headers: list[tuple[bytes, bytes]] = []
-                body_chunks: list[bytes] = []
-                body_sent = False
-
-                async def receive() -> dict[str, Any]:
-                    nonlocal body_sent
-                    if not body_sent:
-                        body_sent = True
-                        return {"type": "http.request", "body": body, "more_body": False}
-                    return {"type": "http.disconnect"}
-
-                async def send(message: dict[str, Any]) -> None:
-                    nonlocal response_status, response_headers
-                    msg_type = message.get("type")
-                    if msg_type == "http.response.start":
-                        response_status = int(message["status"])
-                        response_headers = list(message.get("headers", []))
-                    elif msg_type == "http.response.body":
-                        chunk = message.get("body", b"")
-                        if chunk:
-                            body_chunks.append(chunk)
-
-                await self.asgi_app(scope, receive, send)
-                return response_status, response_headers, b"".join(body_chunks)
-
-            coro = _invoke()
-            try:
-                coro.send(None)
-            except StopIteration as stop:
-                status_code, raw_headers, response_body = stop.value
-            else:
-                coro.close()
-                raise RuntimeError("ASGI coroutine yielded unexpectedly in sync test transport.")
-
-            return httpx.Response(
-                status_code=status_code,
-                headers=raw_headers,
-                content=response_body,
-                request=request,
-            )
-
-    class StarletteTestClient(httpx.Client):
-        def __init__(self, asgi_app: Any, base_url: str = "http://testserver") -> None:
-            super().__init__(transport=_SyncASGITransport(asgi_app), base_url=base_url)
-            self.app = asgi_app
 
     class HTTPException(Exception):
         def __init__(
@@ -507,7 +525,7 @@ def _ensure_fastapi_compat_shim() -> None:
     fastapi_mod.status = starlette_status  # type: ignore[attr-defined]
 
     testclient_mod = types.ModuleType("fastapi.testclient")
-    testclient_mod.TestClient = StarletteTestClient  # type: ignore[attr-defined]
+    testclient_mod.TestClient = _SyncTestClient  # type: ignore[attr-defined]
 
     responses_mod = types.ModuleType("fastapi.responses")
     responses_mod.Response = StarletteResponse  # type: ignore[attr-defined]
@@ -547,8 +565,6 @@ def _ensure_fastapi_compat_shim() -> None:
 
 
 _ensure_fastapi_compat_shim()
-
-from fastapi.testclient import TestClient
 
 from app.core.supabase_client import SupabaseAPIError, get_supabase_client
 from app.main import app
@@ -1007,7 +1023,7 @@ class TestSaaSApi(unittest.TestCase):
         signing_patcher.start()
         self.addCleanup(signing_patcher.stop)
 
-        self.client = TestClient(app)
+        self.client = _SyncTestClient(app)
 
     def _mint_rs256_token(
         self,

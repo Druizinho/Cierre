@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import os
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +13,6 @@ import httpx
 import jwt
 import openpyxl
 import pytest
-from fastapi.testclient import TestClient
 from starlette.formparsers import MultiPartParser
 
 MultiPartParser.spool_max_size = 50 * 1024 * 1024
@@ -68,6 +68,8 @@ def _make_asgi_client(app: Any) -> httpx.Client:
             self.asgi_app = asgi_app
 
         def handle_request(self, request: httpx.Request) -> httpx.Response:
+            import anyio.to_thread
+
             body = request.read()
             raw_path = request.url.raw_path
             path_bytes, _, query_bytes = raw_path.partition(b"?")
@@ -112,6 +114,13 @@ def _make_asgi_client(app: Any) -> httpx.Client:
                 await self.asgi_app(scope, receive, send)
                 return response_status, response_headers, b"".join(body_chunks)
 
+            async def _inline_run_sync(
+                func: Callable[..., Any], *args: Any, **kwargs: Any
+            ) -> Any:
+                return func(*args)
+
+            original_run_sync = anyio.to_thread.run_sync
+            anyio.to_thread.run_sync = _inline_run_sync  # type: ignore[assignment]
             coro = _invoke()
             try:
                 coro.send(None)
@@ -120,6 +129,8 @@ def _make_asgi_client(app: Any) -> httpx.Client:
             else:
                 coro.close()
                 raise RuntimeError("ASGI coroutine yielded unexpectedly in sync test transport.")
+            finally:
+                anyio.to_thread.run_sync = original_run_sync
 
             return httpx.Response(
                 status_code=status_code,
@@ -182,6 +193,9 @@ def _delete_statement_and_files(service: Any, statement: dict[str, Any]) -> None
 
 
 def test_live_supabase_cleanup_and_multibank_e2e() -> None:
+    if os.getenv("RUN_LIVE_SUPABASE_E2E") != "1":
+        pytest.skip("Set RUN_LIVE_SUPABASE_E2E=1 to run live Supabase E2E test")
+
     from app.core.config import get_settings
     from app.core.supabase_client import get_supabase_client
     from app.main import create_app
@@ -249,7 +263,7 @@ def test_live_supabase_cleanup_and_multibank_e2e() -> None:
     app = create_app()
     assert app is not None
 
-    with TestClient(app) as client:
+    with _make_asgi_client(app) as client:
         with BDV_PDF.open("rb") as f_bdv:
             bdv_upload = client.post(
                 "/api/statements/process",

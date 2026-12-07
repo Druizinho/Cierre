@@ -404,7 +404,7 @@ export const BDT_SAMPLE_STATEMENT_230: GeneratedStatementResponse = {
       movement_type: 'ND',
       amount: 12450.0,
       assigned_category: 'OTROS_EGRESOS',
-      review_reason: 'Credito inmediato saliente (ND) requiere revision manual en Columna I',
+      review_reason: 'Credito inmediato saliente (ND) requiere revision manual en Columna H',
     },
   ],
   totals_summary: {

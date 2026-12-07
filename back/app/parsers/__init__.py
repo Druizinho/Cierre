@@ -1,4 +1,5 @@
 from app.parsers.base import PdfSource, detect_bank_from_text, open_pdf
+from app.parsers.bancamiga import BancamigaParser
 from app.parsers.bdt import BDTParser
 from app.parsers.bdv import BDVParser
 from app.parsers.classifier import (
@@ -33,10 +34,21 @@ def parse_statement_pdf(source: PdfSource, bank_code: str | None = None) -> Pars
     parsers = {
         "BDV": BDVParser,
         "BDT": BDTParser,
+        "BANCAMIGA": BancamigaParser,
     }
     parser_cls = parsers.get(detected_code)
     if parser_cls is None:
         raise ValueError(f"Banco '{detected_code}' ({bank_name}) aun no tiene parser soportado.")
+
+    if bank_code is not None:
+        try:
+            actual_code, _, _ = detect_bank(source)
+        except ValueError:
+            actual_code = None
+        if actual_code is not None and actual_code != detected_code:
+            raise ValueError(
+                f"El PDF corresponde a '{actual_code}', no se extrajeron movimientos validos para el banco '{detected_code}'."
+            )
 
     statement = parser_cls().parse(source)
     if not statement.transactions:
@@ -49,6 +61,7 @@ def parse_statement_pdf(source: PdfSource, bank_code: str | None = None) -> Pars
 
 __all__ = [
     "BANK_RULES",
+    "BancamigaParser",
     "BDTParser",
     "BDVParser",
     "ClassificationRule",

@@ -7,6 +7,7 @@ import { PdfDropzone } from '../components/PdfDropzone';
 import { UnclassifiedRowsBanner } from '../components/UnclassifiedRowsBanner';
 import { MonthlySummaryCard } from '../components/MonthlySummaryCard';
 import { BDV_SAMPLE_STATEMENT_604, BDT_SAMPLE_STATEMENT_230 } from '../api/client';
+import type { ReviewAlertItem } from '../types/domain';
 
 afterEach(() => {
   cleanup();
@@ -29,6 +30,7 @@ describe('UnclassifiedRowsBanner', () => {
     );
 
     expect(screen.getByText(/revision manual/i)).toBeTruthy();
+    expect(screen.getByText(/Columna H \(Categoria Manual - Opcional\)/i)).toBeInTheDocument();
     expect(screen.getByText('118')).toBeTruthy();
     expect(screen.getByText('0120200010268')).toBeTruthy();
     expect(screen.getByText('08/10/2026')).toBeTruthy();
@@ -37,6 +39,76 @@ describe('UnclassifiedRowsBanner', () => {
     expect(screen.getByText('0004501928374')).toBeTruthy();
     expect(screen.getByText('21/10/2026')).toBeTruthy();
     expect(screen.getByText('-14.250,50 Bs')).toBeTruthy();
+    expect(BDT_SAMPLE_STATEMENT_230.unclassified_rows_detail[0].review_reason).toContain(
+      'Columna H',
+    );
+  });
+
+  it('renders all 38 mixed ND and NC alert rows in tbody without truncation or pagination', () => {
+    const ndItems: ReviewAlertItem[] = Array.from({ length: 35 }, (_, idx) => {
+      const day = String((idx % 28) + 1).padStart(2, '0');
+      const refNum = String(100000 + idx).padStart(10, '0');
+      return {
+        excel_row: 20 + idx,
+        tx_date: `2026-10-${day}`,
+        reference: refNum,
+        description: `EGRESO MANUAL PROVEEDOR ${idx + 1}`,
+        movement_type: 'ND',
+        amount: 1000 + idx + 0.25,
+        assigned_category: 'OTROS_EGRESOS',
+        review_reason: 'Debito sin regla automatica en Columna H',
+      };
+    });
+
+    const ncItems: ReviewAlertItem[] = Array.from({ length: 3 }, (_, idx) => ({
+      excel_row: 100 + idx,
+      tx_date: `2026-10-${String(10 + idx).padStart(2, '0')}`,
+      reference: `99000000${idx + 1}`,
+      description: `ABONO MANUAL NO IDENTIFICADO ${idx + 1}`,
+      movement_type: 'NC',
+      amount: 2500 + idx + 0.5,
+      assigned_category: 'OTROS_CREDITOS',
+      review_reason: 'Credito sin regla automatica en Columna H',
+    }));
+
+    const mixedItems = [...ndItems, ...ncItems];
+    expect(mixedItems).toHaveLength(38);
+
+    const { container } = render(
+      <UnclassifiedRowsBanner unclassifiedCount={mixedItems.length} items={mixedItems} />,
+    );
+
+    expect(screen.getByText(/Columna H \(Categoria Manual - Opcional\)/i)).toBeInTheDocument();
+    const heading = screen.getByRole('heading', { level: 2 });
+    expect(within(heading).getByText('38')).toBeInTheDocument();
+    expect(heading).toHaveTextContent(/38\s+movimientos requieren revision manual/i);
+
+    const tbody = container.querySelector('tbody');
+    expect(tbody).not.toBeNull();
+    const rows = within(tbody!).getAllByRole('row');
+    expect(rows).toHaveLength(38);
+
+    mixedItems.forEach((item, index) => {
+      const row = rows[index];
+      const day = item.tx_date.slice(8, 10);
+      const month = item.tx_date.slice(5, 7);
+      const year = item.tx_date.slice(0, 4);
+      const expectedDate = `${day}/${month}/${year}`;
+
+      expect(within(row).getByText(String(item.excel_row))).toBeInTheDocument();
+      expect(within(row).getByText(expectedDate)).toBeInTheDocument();
+      expect(within(row).getByText(item.reference)).toBeInTheDocument();
+      expect(within(row).getByText(item.description)).toBeInTheDocument();
+      expect(within(row).getByText(item.movement_type)).toBeInTheDocument();
+      expect(within(row).getByText(item.assigned_category)).toBeInTheDocument();
+
+      const expectedSign = item.movement_type === 'NC' ? '+' : '-';
+      const [intPart, decPart] = item.amount.toFixed(2).split('.');
+      const dottedInt = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+      expect(
+        within(row).getByText(`${expectedSign}${dottedInt},${decPart} Bs`),
+      ).toBeInTheDocument();
+    });
   });
 });
 

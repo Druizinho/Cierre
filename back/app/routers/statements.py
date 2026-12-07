@@ -11,6 +11,7 @@ from typing import Any, Literal
 
 from app.exporters.excel_exporter import export_statement_to_excel
 from app.parsers import parse_statement_pdf
+from app.parsers.base import SUDEBAN_REGISTRY
 from app.schemas.statement import (
     GeneratedStatementResponse,
     ParsedStatement,
@@ -39,10 +40,11 @@ XLSX_MEDIA_TYPE = (
 
 
 _BANK_NAMES: dict[str, str] = {
-    "BDV": "Banco de Venezuela",
-    "BDT": "Banco Digital de los Trabajadores",
+    code: name for _sudeban, (code, name) in SUDEBAN_REGISTRY.items()
 }
-_SUDEBAN_CODES: dict[str, str] = {"BDV": "0102", "BDT": "0175"}
+_SUDEBAN_CODES: dict[str, str] = {
+    code: sudeban for sudeban, (code, _name) in SUDEBAN_REGISTRY.items()
+}
 
 
 def _hydrate_statement_row(row: dict[str, Any]) -> dict[str, Any]:
@@ -143,7 +145,7 @@ if FASTAPI_AVAILABLE:
         company_id: str = Form(..., description="UUID de la empresa cliente."),
         period_label: str = Form(..., description="Etiqueta del periodo, ej. OCTUBRE 2026."),
         file: UploadFile = File(..., description="Estado de cuenta bancario en PDF."),
-        bank_code: str | None = Form(default=None, description="Codigo opcional del banco (BDV o BDT)."),
+        bank_code: str | None = Form(default=None, description="Codigo opcional del banco (BDV, BDT o BANCAMIGA)."),
         current_user: AuthenticatedUser = Depends(require_accounting_firm),
         supabase: SupabaseServiceClient = Depends(get_supabase_client),
     ) -> GeneratedStatementResponse:

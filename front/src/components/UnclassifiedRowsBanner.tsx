@@ -58,7 +58,7 @@ export function UnclassifiedRowsBanner({
           <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
             Revise las siguientes filas en la hoja{' '}
             <strong>1_Movimientos_Diarios</strong> del Excel descargado y ajuste la categoria
-            en <strong>Columna I (Cambiar Categoria - Manual)</strong> sin romper las formulas
+            en <strong>Columna H (Categoria Manual - Opcional)</strong> sin romper las formulas
             de <strong>2_Cuadro_Abuela</strong>.
           </p>
         </div>

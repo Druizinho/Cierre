@@ -75,7 +75,7 @@ Necesitas **dos terminales** abiertas:
 ```powershell
 cd back
 .\.venv\Scripts\Activate.ps1
-uvicorn app.main:app --reload --port 8000
+python -m uvicorn app.main:app --reload --port 8000
 ```
 
 #### Terminal 2: Frontend (en `front/`, puerto 5173)

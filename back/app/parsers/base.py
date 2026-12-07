@@ -63,6 +63,7 @@ _KEYWORD_SUDEBAN: tuple[tuple[str, str], ...] = (
     ("mercantil", "0105"),
     ("provincial", "0108"),
     ("bancamiga", "0172"),
+    ("tubanca", "0172"),
     ("banco nacional de credito", "0191"),
     ("banco nacional de crédito", "0191"),
 )

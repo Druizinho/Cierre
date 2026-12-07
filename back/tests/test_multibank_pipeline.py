@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import datetime
+import functools
 import io
 import sys
 import unittest
 from collections import Counter
 from pathlib import Path
+from typing import Any
 
 import openpyxl
 
@@ -24,9 +26,21 @@ BDT_PDF = (
     if (SAMPLES_DIR / "estado-de-cuenta-BDT.pdf").exists()
     else SAMPLES_DIR / "OCTUBRE 2026  BICENTENARIO CYBER.pdf"
 )
+BANCAMIGA_PDF = SAMPLES_DIR / "estado-de-cuenta-BANCAMIGA.pdf"
 
 if str(BACK_DIR) not in sys.path:
     sys.path.insert(0, str(BACK_DIR))
+
+
+@functools.lru_cache(maxsize=8)
+def _parse_cached_sample_raw(pdf_path: Path) -> Any:
+    from app.parsers import parse_statement_pdf
+
+    return parse_statement_pdf(pdf_path)
+
+
+def _parse_cached_sample(pdf_path: Path) -> Any:
+    return _parse_cached_sample_raw(pdf_path).model_copy(deep=True)
 
 
 class TestMultibankPipeline(unittest.TestCase):
@@ -51,15 +65,26 @@ class TestMultibankPipeline(unittest.TestCase):
         # Verify PDF auto-detection on real sample statements
         self.assertTrue(BDV_PDF.exists(), f"Missing sample PDF: {BDV_PDF}")
         self.assertTrue(BDT_PDF.exists(), f"Missing sample PDF: {BDT_PDF}")
+        self.assertTrue(BANCAMIGA_PDF.exists(), f"Missing sample PDF: {BANCAMIGA_PDF}")
         detected_bdv = detect_bank(BDV_PDF)
         detected_bdt = detect_bank(BDT_PDF)
+        detected_bancamiga = detect_bank(BANCAMIGA_PDF)
         self.assertEqual(detected_bdv[0], "BDV")
         self.assertEqual(detected_bdt[0], "BDT")
+        self.assertEqual(detected_bancamiga, ("BANCAMIGA", "Bancamiga", "0172"))
+
+        for sample_text in (
+            "Cuenta 0172-****-**-*****7866",
+            "Visitanos en www.bancamiga.com",
+            "Centro de Atencion (0500)-TUBANCA",
+        ):
+            self.assertEqual(
+                detect_bank_from_text(sample_text),
+                ("BANCAMIGA", "Bancamiga", "0172"),
+            )
 
     def test_bdv_real_pdf_extraction(self) -> None:
-        from app.parsers import parse_statement_pdf
-
-        statement = parse_statement_pdf(BDV_PDF)
+        statement = _parse_cached_sample(BDV_PDF)
         self.assertEqual(statement.bank_code, "BDV")
         self.assertEqual(statement.sudeban_code, "0102")
         self.assertEqual(len(statement.transactions), 603)
@@ -90,9 +115,9 @@ class TestMultibankPipeline(unittest.TestCase):
             self.assertNotIn("Pagina ", tx.description)
 
     def test_bdt_real_pdf_extraction(self) -> None:
-        from app.parsers import classify_transaction, parse_statement_pdf
+        from app.parsers import classify_transaction
 
-        statement = parse_statement_pdf(BDT_PDF)
+        statement = _parse_cached_sample(BDT_PDF)
         self.assertEqual(statement.bank_code, "BDT")
         self.assertEqual(statement.sudeban_code, "0175")
         self.assertEqual(statement.company_name, "CYBER BROTHER 3000 C.A.")
@@ -125,9 +150,58 @@ class TestMultibankPipeline(unittest.TestCase):
         self.assertEqual(cat_nd, "OTROS_EGRESOS")
         self.assertTrue(rev_nd)
 
+    def test_bancamiga_real_pdf_extraction(self) -> None:
+        statement = _parse_cached_sample(BANCAMIGA_PDF)
+        self.assertEqual(statement.bank_code, "BANCAMIGA")
+        self.assertEqual(statement.bank_name, "Bancamiga")
+        self.assertEqual(statement.sudeban_code, "0172")
+        self.assertEqual(statement.company_name, "ESPACIO ORB C.A.")
+        self.assertEqual(statement.rif, "")
+        self.assertEqual(statement.account_number, "0172-****-**-*****7866")
+        self.assertEqual(statement.period_label, "NOVIEMBRE 2026")
+
+        self.assertEqual(len(statement.transactions), 86)
+        self.assertEqual(statement.totals.debits_count, 80)
+        self.assertEqual(statement.totals.credits_count, 6)
+        self.assertEqual(statement.reported_transactions_count, 86)
+
+        self.assertEqual(statement.reported_total_debits, 2246116.71)
+        self.assertEqual(statement.totals.total_debits, 2246116.71)
+        self.assertEqual(statement.reported_total_credits, 2254006.98)
+        self.assertEqual(statement.totals.total_credits, 2254006.98)
+        self.assertEqual(
+            round(53.00 + statement.totals.total_credits - statement.totals.total_debits, 2),
+            7943.27,
+        )
+
+        self.assertFalse(hasattr(statement, "initial_balance"))
+        self.assertFalse(hasattr(statement, "final_balance"))
+        self.assertFalse(hasattr(statement.totals, "initial_balance"))
+        self.assertFalse(hasattr(statement.totals, "final_balance"))
+        self.assertFalse(hasattr(statement.transactions[0], "balance"))
+
+        forbidden_markers = (
+            "En Bancamiga Hacemos Equipo",
+            "Número de Paginas",
+            "Resumen",
+            "Saldo Final",
+        )
+        for tx in statement.transactions:
+            self.assertTrue(tx.description.strip())
+            for marker in forbidden_markers:
+                self.assertNotIn(marker, tx.description)
+
+        self.assertEqual(statement.totals.subtotal_comisiones_bancarias, 6474.31)
+        self.assertEqual(statement.totals.mto_cta, 13948.00)
+        self.assertEqual(statement.totals.igtf_impuesto, 0.0)
+        self.assertEqual(statement.totals.ret_islr, 90.30)
+        self.assertEqual(statement.totals.otros_egresos, 2225604.10)
+        self.assertEqual(statement.totals.total_columna_h, 2225604.10)
+        self.assertEqual(statement.totals.total_gastos_deducibles, 20422.31)
+        self.assertEqual(statement.totals.total_cargos_bancarios_fiscales, 20512.61)
+
     def test_excel_exporter_both_banks(self) -> None:
         from app.exporters.excel_exporter import export_statement_to_excel, save_statement_excel
-        from app.parsers import parse_statement_pdf
 
         cases = [
             (
@@ -138,10 +212,14 @@ class TestMultibankPipeline(unittest.TestCase):
                 BDT_PDF,
                 SAMPLES_DIR / "ESTADO_DE_CUENTA_GENERADO_BDT_OCT2026.xlsx",
             ),
+            (
+                BANCAMIGA_PDF,
+                SAMPLES_DIR / "ESTADO_DE_CUENTA_GENERADO_BANCAMIGA_NOV2026.xlsx",
+            ),
         ]
 
         for pdf_path, out_xlsx in cases:
-            statement = parse_statement_pdf(pdf_path)
+            statement = _parse_cached_sample(pdf_path)
             xlsx_bytes = export_statement_to_excel(statement)
             self.assertGreater(len(xlsx_bytes), 10000)
 
@@ -194,7 +272,7 @@ class TestMultibankPipeline(unittest.TestCase):
                 f'=IF(LEN(TRIM(H8))>0,TRIM(H8),"{first_tx.category_code}")',
             )
 
-            # Verify amber highlight on needs_review rows and no amber fill on reviewed=False rows
+            # Verify amber highlight on every needs_review row and no amber fill on clean rows
             review_checked = 0
             clean_checked = 0
             for tx in statement.transactions:
@@ -203,10 +281,12 @@ class TestMultibankPipeline(unittest.TestCase):
                 if tx.needs_review:
                     self.assertTrue(fill_rgb.endswith("FEF3C7"), f"Row {row_num} expected FEF3C7, got {fill_rgb}")
                     review_checked += 1
-                elif clean_checked < 5:
+                else:
                     self.assertFalse(fill_rgb.endswith("FEF3C7"), f"Row {row_num} unexpectedly amber")
                     clean_checked += 1
+            self.assertEqual(review_checked, len(statement.alerts))
             self.assertGreater(review_checked, 0)
+            self.assertGreater(clean_checked, 0)
 
             # Verify cleared blank rows after last transaction up to 657
             last_used = 7 + len(statement.transactions)
@@ -264,6 +344,111 @@ class TestMultibankPipeline(unittest.TestCase):
         self.assertIsNone(ws1["H667"].value)
         self.assertEqual(ws1["I667"].value, '=IF(LEN(TRIM(H667))>0,TRIM(H667),"PAGO_MOVIL")')
 
+    def test_bancamiga_excel_exporter_and_reconciliation(self) -> None:
+        from app.exporters.excel_exporter import export_statement_to_excel, save_statement_excel
+
+        statement = _parse_cached_sample(BANCAMIGA_PDF)
+        out_xlsx = SAMPLES_DIR / "ESTADO_DE_CUENTA_GENERADO_BANCAMIGA_NOV2026.xlsx"
+        xlsx_bytes = export_statement_to_excel(statement)
+        saved_path = save_statement_excel(statement, out_xlsx)
+        self.assertTrue(saved_path.exists())
+        self.assertGreater(saved_path.stat().st_size, 10000)
+
+        wb = openpyxl.load_workbook(io.BytesIO(xlsx_bytes), data_only=False)
+        self.assertEqual(
+            wb.sheetnames,
+            ["1_Movimientos_Diarios_BDV", "2_Cuadro_Abuela_BDV", "3_Guia_Uso_Diario"],
+        )
+
+        ws1 = wb["1_Movimientos_Diarios_BDV"]
+        ws2 = wb["2_Cuadro_Abuela_BDV"]
+
+        self.assertIn("0172", str(ws1["A1"].value))
+        self.assertIn("ESPACIO ORB C.A.", str(ws1["A2"].value))
+        self.assertIn("NOVIEMBRE 2026", str(ws1["A2"].value))
+        self.assertIn("Bancamiga", str(ws1["A3"].value))
+        self.assertIn("BANCAMIGA", str(ws1["D7"].value))
+        self.assertIn("0172", str(ws2["A1"].value))
+        self.assertIn("ESPACIO ORB C.A.", str(ws2["A2"].value))
+
+        # Daily SMALL/COUNTIF filter formulas intact
+        self.assertIn("MIN(", str(ws2["A8"].value))
+        for r_day in range(9, 39):
+            formula = str(ws2[f"A{r_day}"].value)
+            self.assertIn("SMALL(", formula)
+            self.assertIn("COUNTIF(", formula)
+
+        # SUMIFS formulas in Cuadro Abuela intact referencing $I$8:$I$657
+        for col_letter in ("B", "C", "D", "E", "F", "G", "H"):
+            self.assertIn("$I$8:$I$657", str(ws2[f"{col_letter}8"].value))
+            self.assertEqual(ws2[f"{col_letter}39"].value, f"=SUM({col_letter}8:{col_letter}38)")
+        for cat_row, expected_cat in (
+            (42, "COMISION_PM_OTROS"),
+            (43, "COMISION_PM_BDV"),
+            (44, "COMISION_TRANSF"),
+            (45, "COMISION_POS"),
+            (46, "COMISION_OTRA"),
+            (49, "IGTF_IMPUESTO"),
+            (53, "OTROS_EGRESOS"),
+        ):
+            self.assertIn(expected_cat, str(ws2[f"A{cat_row}"].value))
+            self.assertIn("$I$8:$I$657", str(ws2[f"E{cat_row}"].value))
+        self.assertEqual(ws2["E47"].value, "=SUM(E42:E46)")
+        self.assertEqual(ws2["E48"].value, "=B39")
+        self.assertEqual(ws2["E50"].value, "=D39")
+        self.assertEqual(ws2["E51"].value, "=E47+E48+E49")
+        self.assertEqual(ws2["E52"].value, "=E51+E50")
+        self.assertEqual(ws2["E54"].value, "=E49+E53")
+
+        # Amber #FEF3C7 fill on all 38 needs_review=True rows and clean fill on needs_review=False
+        review_count = 0
+        clean_count = 0
+        category_sums: dict[str, float] = {k: 0.0 for k in statement.totals.by_category}
+        sum_col_f = 0.0
+        sum_col_g = 0.0
+        for row_num in range(8, 94):
+            tx = statement.transactions[row_num - 8]
+            debit_val = float(ws1.cell(row_num, 6).value or 0.0)
+            credit_val = float(ws1.cell(row_num, 7).value or 0.0)
+            sum_col_f += debit_val
+            sum_col_g += credit_val
+
+            col_i_formula = str(ws1.cell(row_num, 9).value)
+            self.assertEqual(
+                col_i_formula,
+                f'=IF(LEN(TRIM(H{row_num}))>0,TRIM(H{row_num}),"{tx.category_code}")',
+            )
+            self.assertIsNone(ws1.cell(row_num, 8).value)
+            fill_rgb = str(ws1.cell(row_num, 8).fill.start_color.rgb or "")
+            if tx.needs_review:
+                self.assertTrue(fill_rgb.endswith("FEF3C7"))
+                review_count += 1
+            else:
+                self.assertFalse(fill_rgb.endswith("FEF3C7"))
+                clean_count += 1
+
+            amount = credit_val if ws1.cell(row_num, 5).value == "NC" else debit_val
+            category_sums[tx.category_code] += amount
+
+        self.assertEqual(review_count, 38)
+        self.assertEqual(clean_count, 48)
+
+        # Rows 94..657 cleared
+        for r in range(94, 658):
+            for col in range(2, 9):
+                self.assertIsNone(ws1.cell(r, col).value)
+
+        # Exact arithmetic reconciliation between Hoja 1 F/G/I and Cuadro Abuela categories
+        self.assertEqual(round(sum_col_f, 2), 2246116.71)
+        self.assertEqual(round(sum_col_g, 2), 2254006.98)
+        rounded_sheet_cats = {k: round(v, 2) for k, v in category_sums.items()}
+        self.assertEqual(rounded_sheet_cats, statement.totals.by_category)
+        col_h_abuela = round(
+            rounded_sheet_cats["IGTF_IMPUESTO"] + rounded_sheet_cats["OTROS_EGRESOS"],
+            2,
+        )
+        self.assertEqual(col_h_abuela, 2225604.10)
+
     def test_router_and_app_import_safe(self) -> None:
         from app import main as app_main
         from app.routers import statements as statements_router
@@ -272,6 +457,10 @@ class TestMultibankPipeline(unittest.TestCase):
         self.assertTrue(hasattr(app_main, "health_check"))
         health = app_main.health_check()
         self.assertEqual(health["status"], "ok")
+
+        hydrated_bancamiga = statements_router._hydrate_statement_row({"bank_code": "BANCAMIGA"})
+        self.assertEqual(hydrated_bancamiga["bank_name"], "Bancamiga")
+        self.assertEqual(hydrated_bancamiga["sudeban_code"], "0172")
 
     def test_classifier_accent_and_whitespace_normalization(self) -> None:
         from app.parsers import classify_transaction, normalize_description
@@ -290,135 +479,108 @@ class TestMultibankPipeline(unittest.TestCase):
             ("RET_ISLR", False, None),
         )
         self.assertEqual(
-            classify_transaction("CRÉDITO INMEDIATO 0134", "NC", "BANESCO"),
-            ("PAGO_MOVIL", False, None),
-        )
-        self.assertEqual(
-            classify_transaction("LIQUIDACIÓN POS 001", "NC", "BANESCO"),
-            ("LIQ_POS", False, None),
-        )
-        self.assertEqual(
             classify_transaction("COMISIÓN PAGO MÓVIL BDV", "ND", "BDV"),
             ("COMISION_PM_BDV", False, None),
         )
+        self.assertEqual(
+            classify_transaction("CRÉDITO INMEDIATO 0134", "NC", "BANCAMIGA"),
+            ("PAGO_MOVIL", False, None),
+        )
+        self.assertEqual(
+            classify_transaction("POS T/M LOTE 001", "NC", "BDT"),
+            ("LIQ_POS", False, None),
+        )
+
+        # Unregistered bank or bank_code=None never matches universal rules
+        for bank_code in ("BANESCO", None):
+            for nc_desc in ("CRÉDITO INMEDIATO 0134", "LIQUIDACIÓN POS 001"):
+                cat, rev, reason = classify_transaction(nc_desc, "NC", bank_code)
+                self.assertEqual(cat, "OTROS_CREDITOS")
+                self.assertTrue(rev)
+                self.assertTrue(reason)
+            for nd_desc in ("MANTENIMIENTO DE CUENTA", "IGTF LEY"):
+                cat, rev, reason = classify_transaction(nd_desc, "ND", bank_code)
+                self.assertEqual(cat, "OTROS_EGRESOS")
+                self.assertTrue(rev)
+                self.assertTrue(reason)
 
     def test_classifier_bank_specific_dispatch_and_isolation(self) -> None:
         from app.parsers import BANK_RULES, UNIVERSAL_RULES, classify_transaction
 
         self.assertIn("BDV", BANK_RULES)
         self.assertIn("BDT", BANK_RULES)
-        self.assertIn("NC", UNIVERSAL_RULES)
-        self.assertIn("ND", UNIVERSAL_RULES)
+        self.assertIn("BANCAMIGA", BANK_RULES)
+        self.assertEqual(UNIVERSAL_RULES, {"NC": (), "ND": ()})
 
-        bdv_only_cases = [
-            (
-                "PAGO RECIBIDO OTROS BANCOS 0134",
-                "NC",
-                ("PAGO_MOVIL", False, None),
-                "OTROS_CREDITOS",
-                True,
-            ),
-            (
-                "PAGOMOVILBDV 0105",
-                "ND",
-                ("COMISION_PM_OTROS", False, None),
-                "OTROS_EGRESOS",
-                True,
-            ),
-            (
-                "COBRO COMISION PAG MOVIL BDV",
-                "ND",
-                ("COMISION_PM_BDV", False, None),
-                "COMISION_OTRA",
-                False,
-            ),
-            (
-                "COM PAGO OTR BCOS 0134",
-                "ND",
-                ("COMISION_TRANSF", False, None),
-                "COMISION_OTRA",
-                False,
-            ),
+        bank_isolated_cases = [
+            # BDV-only
+            ("BDV", "PAGO RECIBIDO OTROS BANCOS 0134", "NC", "PAGO_MOVIL", ("BDT", "BANCAMIGA", "BANESCO", None)),
+            ("BDV", "PAGOMOVILBDV 0105", "ND", "COMISION_PM_OTROS", ("BDT", "BANCAMIGA", "BANESCO", None)),
+            ("BDV", "COBRO COMISION PAG MOVIL BDV", "ND", "COMISION_PM_BDV", ("BDT", "BANCAMIGA", "BANESCO", None)),
+            ("BDV", "COM PAGO OTR BCOS 0134", "ND", "COMISION_TRANSF", ("BDT", "BANCAMIGA", "BANESCO", None)),
+            ("BDV", "COM MANTENIMIENTO DE CUENTA", "ND", "MTO_CTA", ("BDT", "BANESCO", None)),
+            # BDT-only
+            ("BDT", "CR. INM. 0102 PAGO", "NC", "PAGO_MOVIL", ("BDV", "BANCAMIGA", "BANESCO", None)),
+            ("BDT", "COM.VDG S7B", "ND", "COMISION_PM_OTROS", ("BDV", "BANCAMIGA", "BANESCO", None)),
+            ("BDT", "COM. CR. INM. 0102", "ND", "COMISION_TRANSF", ("BDV", "BANCAMIGA", "BANESCO", None)),
+            ("BDT", "INTERESES LIQUIDACION", "NC", "ABONO_INT", ("BDV", "BANCAMIGA", "BANESCO", None)),
+            ("BDT", "PAGO/INT :260915-260930", "NC", "ABONO_INT", ("BDV", "BANCAMIGA", "BANESCO", None)),
+            ("BDT", "MANT AFIL CANAL VIRT SEP26", "ND", "MTO_CTA", ("BDV", "BANCAMIGA", "BANESCO", None)),
+            ("BDT", "COM POS ABO. MAE123", "ND", "COMISION_POS", ("BDV", "BANCAMIGA", "BANESCO", None)),
+            # Bancamiga-only
+            ("BANCAMIGA", "Impuesto Sobre la Renta", "ND", "RET_ISLR", ("BDV", "BDT", "BANESCO", None)),
+            ("BANCAMIGA", "Pago de intereses", "NC", "ABONO_INT", ("BDV", "BDT", "BANESCO", None)),
+            ("BANCAMIGA", "NC pago de proveedores otros bancos", "NC", "PAGO_MOVIL", ("BDV", "BDT", "BANESCO", None)),
+            ("BANCAMIGA", "NC Credito Inmediato", "NC", "PAGO_MOVIL", ("BDV", "BDT", "BANESCO", None)),
+            ("BANCAMIGA", "Comision Fallida P2P", "ND", "COMISION_PM_OTROS", ("BDV", "BDT", "BANESCO", None)),
+            ("BANCAMIGA", "Envio de SMS", "ND", "MTO_CTA", ("BDV", "BDT", "BANESCO", None)),
+            ("BANCAMIGA", "Emision Estado de Cuenta", "ND", "MTO_CTA", ("BDV", "BDT", "BANESCO", None)),
+            ("BANCAMIGA", "MANTENIMIENTO DE CUENTA", "ND", "MTO_CTA", ("BDV", "BDT", "BANESCO", None)),
         ]
-        for desc, mov_type, expected_bdv, expected_other_cat, expected_other_review in bdv_only_cases:
-            for bdv_code in ("BDV", " bdv "):
-                self.assertEqual(classify_transaction(desc, mov_type, bdv_code), expected_bdv)
-            for other_bank in ("BDT", "BANESCO"):
-                cat, needs_review, _ = classify_transaction(desc, mov_type, other_bank)
-                self.assertEqual(cat, expected_other_cat)
-                self.assertEqual(needs_review, expected_other_review)
+        for owner_bank, desc, mov_type, expected_cat, other_banks in bank_isolated_cases:
+            for code in (owner_bank, f" {owner_bank.lower()} "):
+                self.assertEqual(
+                    classify_transaction(desc, mov_type, code),
+                    (expected_cat, False, None),
+                )
+            default_cat = "OTROS_CREDITOS" if mov_type == "NC" else "OTROS_EGRESOS"
+            for other_bank in other_banks:
+                cat, needs_review, reason = classify_transaction(desc, mov_type, other_bank)
+                self.assertEqual(cat, default_cat, f"{desc} leaked to {cat} on {other_bank}")
+                self.assertTrue(needs_review, f"{desc} not flagged for review on {other_bank}")
+                self.assertTrue(reason)
 
-        bdt_nc_cat, bdt_nc_rev, bdt_nc_reason = classify_transaction(
-            "CR. INM. 0102 PAGO", "NC", "BDT"
-        )
-        self.assertEqual((bdt_nc_cat, bdt_nc_rev, bdt_nc_reason), ("PAGO_MOVIL", False, None))
-        for other_bank in ("BDV", "BANESCO"):
-            cat, needs_review, _ = classify_transaction("CR. INM. 0102 PAGO", "NC", other_bank)
-            self.assertEqual(cat, "OTROS_CREDITOS")
-            self.assertTrue(needs_review)
+        # Explicitly uncategorized egresos must trigger review in Columna H
+        for bank_code, desc in (
+            ("BDV", "PAGO FOSPUCA"),
+            ("BDV", "PAGO IMPUESTOS INTERNET"),
+            ("BDT", "N/D POS MAESTRO 123"),
+        ):
+            cat, rev, reason = classify_transaction(desc, "ND", bank_code)
+            self.assertEqual(cat, "OTROS_EGRESOS")
+            self.assertTrue(rev)
+            self.assertTrue(reason)
 
-        self.assertEqual(
-            classify_transaction("COM.VDG S7B", "ND", "BDT"),
-            ("COMISION_PM_OTROS", False, None),
+        unknown_cat, unknown_rev, unknown_reason = classify_transaction(
+            "CARGO DESCONOCIDO", "ND", "BANESCO"
         )
-        for other_bank in ("BDV", "BANESCO"):
-            self.assertEqual(
-                classify_transaction("COM.VDG S7B", "ND", other_bank),
-                ("COMISION_OTRA", False, None),
-            )
-
-        self.assertEqual(
-            classify_transaction("COM. CR. INM. 0102", "ND", "BDT"),
-            ("COMISION_TRANSF", False, None),
-        )
-        for other_bank in ("BDV", "BANESCO"):
-            self.assertEqual(
-                classify_transaction("COM. CR. INM. 0102", "ND", other_bank),
-                ("COMISION_OTRA", False, None),
-            )
-
-        self.assertEqual(
-            classify_transaction("INTERESES LIQUIDACION", "NC", "BDT"),
-            ("ABONO_INT", False, None),
-        )
-
-        # Unregistered bank falls back to UNIVERSAL_RULES
-        for bank_code in ("BDV", "BDT", "BANESCO"):
-            self.assertEqual(
-                classify_transaction("PAGO/INT :260915-260930", "NC", bank_code),
-                ("ABONO_INT", False, None),
-            )
-            self.assertEqual(
-                classify_transaction("MANT AFIL CANAL VIRT SEP26", "ND", bank_code),
-                ("MTO_CTA", False, None),
-            )
-        self.assertEqual(
-            classify_transaction("ABONO INTERESES", "NC", "BANESCO"),
-            ("ABONO_INT", False, None),
-        )
-        self.assertEqual(
-            classify_transaction("MANTENIMIENTO DE CUENTA", "ND", "BANESCO"),
-            ("MTO_CTA", False, None),
-        )
-        self.assertEqual(
-            classify_transaction("IGTF LEY", "ND", "BANESCO"),
-            ("IGTF_IMPUESTO", False, None),
-        )
-        unknown_cat, unknown_rev, _ = classify_transaction("CARGO DESCONOCIDO", "ND", "BANESCO")
         self.assertEqual(unknown_cat, "OTROS_EGRESOS")
         self.assertTrue(unknown_rev)
+        self.assertTrue(unknown_reason)
 
     def test_real_samples_exact_category_distribution_regression(self) -> None:
-        from app.parsers import parse_statement_pdf
-
-        bdv_statement = parse_statement_pdf(BDV_PDF)
-        bdt_statement = parse_statement_pdf(BDT_PDF)
+        bdv_statement = _parse_cached_sample(BDV_PDF)
+        bdt_statement = _parse_cached_sample(BDT_PDF)
+        bancamiga_statement = _parse_cached_sample(BANCAMIGA_PDF)
 
         bdv_counts = Counter(
             (tx.category_code, tx.needs_review) for tx in bdv_statement.transactions
         )
         bdt_counts = Counter(
             (tx.category_code, tx.needs_review) for tx in bdt_statement.transactions
+        )
+        bancamiga_counts = Counter(
+            (tx.category_code, tx.needs_review) for tx in bancamiga_statement.transactions
         )
 
         self.assertEqual(
@@ -430,28 +592,65 @@ class TestMultibankPipeline(unittest.TestCase):
                 ("PAGO_MOVIL", False): 273,
                 ("COMISION_PM_OTROS", False): 132,
                 ("COMISION_PM_BDV", False): 140,
-                ("OTROS_EGRESOS", True): 19,
                 ("COMISION_TRANSF", False): 20,
-                ("IGTF_IMPUESTO", False): 7,
-                ("OTROS_EGRESOS", False): 9,
+                ("OTROS_EGRESOS", True): 35,
             },
         )
+        self.assertEqual(len(bdv_statement.transactions), 603)
+        self.assertEqual(len(bdv_statement.alerts), 35)
+
         self.assertEqual(
             dict(bdt_counts),
             {
                 ("LIQ_POS", False): 66,
                 ("COMISION_POS", False): 66,
                 ("PAGO_MOVIL", False): 8,
-                ("OTROS_EGRESOS", True): 32,
                 ("COMISION_PM_OTROS", False): 34,
-                ("OTROS_EGRESOS", False): 3,
                 ("COMISION_TRANSF", False): 15,
                 ("MTO_CTA", False): 2,
                 ("ABONO_INT", False): 2,
                 ("RET_ISLR", False): 1,
                 ("COMISION_OTRA", False): 1,
+                ("OTROS_EGRESOS", True): 35,
             },
         )
+        self.assertEqual(len(bdt_statement.transactions), 230)
+        self.assertEqual(len(bdt_statement.alerts), 35)
+
+        self.assertEqual(
+            dict(bancamiga_counts),
+            {
+                ("PAGO_MOVIL", False): 4,
+                ("ABONO_INT", False): 2,
+                ("COMISION_TRANSF", False): 30,
+                ("COMISION_PM_OTROS", False): 3,
+                ("MTO_CTA", False): 7,
+                ("RET_ISLR", False): 2,
+                ("OTROS_EGRESOS", True): 38,
+            },
+        )
+        self.assertEqual(sum(bancamiga_counts.values()), 86)
+        self.assertEqual(len(bancamiga_statement.alerts), 38)
+        self.assertEqual(
+            {tx.description for tx in bancamiga_statement.transactions if tx.needs_review},
+            {
+                "ND Transf. Terc. Mismo Banco P2C",
+                "ND Transf. Terc. Mismo Banco Pago Movil",
+                "ND Transf. Terc. Otros Bancos P2C",
+                "ND Transf. Terc. Otros Bancos Pago Movil",
+                "Recarga Digitel",
+            },
+        )
+
+        for stmt in (bdv_statement, bdt_statement, bancamiga_statement):
+            otros_txs = [
+                tx
+                for tx in stmt.transactions
+                if tx.category_code in ("OTROS_EGRESOS", "OTROS_CREDITOS")
+            ]
+            for tx in otros_txs:
+                self.assertTrue(tx.needs_review)
+            self.assertEqual(len(stmt.alerts), len(otros_txs))
 
     def test_unsupported_bank_raises_value_error(self) -> None:
         from app.parsers import parse_statement_pdf
@@ -478,6 +677,13 @@ class TestMultibankPipeline(unittest.TestCase):
             parse_statement_pdf(BDV_PDF, bank_code="BDT")
         self.assertIn("BDT", str(bdt_ctx.exception))
         self.assertIn("movimientos", str(bdt_ctx.exception))
+
+        with self.assertRaises(ValueError):
+            parse_statement_pdf(BANCAMIGA_PDF, bank_code="BDT")
+        with self.assertRaises(ValueError):
+            parse_statement_pdf(BANCAMIGA_PDF, bank_code="BDV")
+        with self.assertRaises(ValueError):
+            parse_statement_pdf(BDT_PDF, bank_code="BANCAMIGA")
 
 
 if __name__ == "__main__":

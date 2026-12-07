@@ -49,12 +49,26 @@ def _is_intereses_prefix(desc: str) -> bool:
 BANK_RULES: dict[str, dict[MovementType, tuple[ClassificationRule, ...]]] = {
     "BDV": {
         "NC": (
+            ClassificationRule(category_code="ABONO_INT", any_tokens=("ABONO INTERESES",)),
             ClassificationRule(
                 category_code="PAGO_MOVIL",
-                any_tokens=("PAGO RECIBIDO OTROS BANCOS",),
+                any_tokens=(
+                    "PAGO RECIBIDO OTROS BANCOS",
+                    "PAGOMOVIL",
+                    "PAGO MOVIL",
+                    "PAG MOVIL",
+                ),
             ),
         ),
         "ND": (
+            ClassificationRule(
+                category_code="MTO_CTA",
+                any_tokens=("COM MANTENIMIENTO DE CUENTA",),
+            ),
+            ClassificationRule(
+                category_code="RET_ISLR",
+                any_tokens=("RETENCION IMPUESTO",),
+            ),
             ClassificationRule(category_code="COMISION_PM_OTROS", any_tokens=("PAGOMOVILBDV",)),
             ClassificationRule(
                 category_code="COMISION_PM_BDV",
@@ -72,7 +86,11 @@ BANK_RULES: dict[str, dict[MovementType, tuple[ClassificationRule, ...]]] = {
     },
     "BDT": {
         "NC": (
-            ClassificationRule(category_code="ABONO_INT", any_tokens=("INTERESES LIQUIDACION",)),
+            ClassificationRule(
+                category_code="ABONO_INT",
+                any_tokens=("INTERESES LIQUIDACION", "PAGO/INT"),
+            ),
+            ClassificationRule(category_code="ABONO_INT", predicate=_is_intereses_prefix),
             ClassificationRule(
                 category_code="LIQ_POS",
                 any_tokens=("POS T/M", "POS T/E", "POS T/C"),
@@ -81,6 +99,14 @@ BANK_RULES: dict[str, dict[MovementType, tuple[ClassificationRule, ...]]] = {
         ),
         "ND": (
             ClassificationRule(
+                category_code="MTO_CTA",
+                any_tokens=("CARGO EMISION EDO DE CUENTA", "MANT AFIL CANAL VIRT"),
+            ),
+            ClassificationRule(
+                category_code="RET_ISLR",
+                any_tokens=("RETENCION DE INTERESES",),
+            ),
+            ClassificationRule(
                 category_code="COMISION_PM_OTROS",
                 any_tokens=("COM.VDG", "COM.ADM VDG", "COM VDG"),
             ),
@@ -88,93 +114,51 @@ BANK_RULES: dict[str, dict[MovementType, tuple[ClassificationRule, ...]]] = {
                 category_code="COMISION_TRANSF",
                 any_tokens=("COM. CR. INM.", "COM CR INM"),
             ),
+            ClassificationRule(
+                category_code="COMISION_POS",
+                any_tokens=("COM POS", "COM. POS", "COMISION POS"),
+            ),
+            ClassificationRule(
+                category_code="COMISION_OTRA",
+                any_tokens=("INTERESES POR SOBREGIRO",),
+            ),
+        ),
+    },
+    "BANCAMIGA": {
+        "NC": (
+            ClassificationRule(category_code="ABONO_INT", any_tokens=("PAGO DE INTERESES",)),
+            ClassificationRule(
+                category_code="PAGO_MOVIL",
+                any_tokens=("PAGO DE PROVEEDORES OTROS BANCOS", "CREDITO INMEDIATO"),
+            ),
+        ),
+        "ND": (
+            ClassificationRule(
+                category_code="MTO_CTA",
+                any_tokens=("MANTENIMIENTO DE CUENTA", "EMISION ESTADO DE CUENTA", "ENVIO DE SMS"),
+            ),
+            ClassificationRule(
+                category_code="RET_ISLR",
+                any_tokens=("IMPUESTO SOBRE LA RENTA",),
+            ),
+            ClassificationRule(
+                category_code="COMISION_PM_OTROS",
+                any_tokens=(
+                    "COMISION FALLIDA P2P",
+                    "COMISION P2P",
+                    "COMISION P2C",
+                    "COMISION C2P",
+                ),
+            ),
+            ClassificationRule(
+                category_code="COMISION_TRANSF",
+                any_tokens=("COMISION SOLICITUD TRANSF",),
+            ),
         ),
     },
 }
 
-UNIVERSAL_RULES: dict[MovementType, tuple[ClassificationRule, ...]] = {
-    "NC": (
-        ClassificationRule(category_code="ABONO_INT", any_tokens=("ABONO INTERESES", "PAGO/INT")),
-        ClassificationRule(category_code="ABONO_INT", predicate=_is_intereses_prefix),
-        ClassificationRule(
-            category_code="LIQ_POS",
-            any_tokens=(
-                "LIQUIDACION",
-                "LOTE",
-                "POS ",
-                "PUNTO DE VENTA",
-                "TDD",
-                "TDC",
-                "MAESTRO",
-            ),
-        ),
-        ClassificationRule(
-            category_code="PAGO_MOVIL",
-            any_tokens=(
-                "PAGOMOVIL",
-                "PAGO MOVIL",
-                "PAG MOVIL",
-                "CREDITO INMEDIATO",
-                "TRANSF",
-            ),
-        ),
-    ),
-    "ND": (
-        ClassificationRule(
-            category_code="MTO_CTA",
-            any_tokens=(
-                "MANTENIMIENTO",
-                "MANT AFIL CANAL VIRT",
-                "CARGO EMISION EDO DE CUENTA",
-            ),
-        ),
-        ClassificationRule(
-            category_code="RET_ISLR",
-            any_tokens=("RETENCION IMPUESTO", "RETENCION DE INTERESES", "ISLR"),
-        ),
-        ClassificationRule(
-            category_code="COMISION_TRANSF",
-            all_tokens=("COM",),
-            any_tokens=("TRANSF", "LBTR", "CAMARA", "ORDEN"),
-        ),
-        ClassificationRule(
-            category_code="COMISION_POS",
-            any_tokens=("COM POS", "COM. POS", "COMISION POS"),
-        ),
-        ClassificationRule(
-            category_code="COMISION_POS",
-            all_tokens=("COM",),
-            any_tokens=("POS", "PUNTO", "TDD", "TDC", "MAESTRO", "TARJETA", "ELE", "AF"),
-        ),
-        ClassificationRule(
-            category_code="COMISION_OTRA",
-            any_tokens=(
-                "INTERESES POR SOBREGIRO",
-                "SOBREGIRO",
-                "COMISION",
-                "COM ",
-                "COM.",
-            ),
-        ),
-        ClassificationRule(
-            category_code="IGTF_IMPUESTO",
-            any_tokens=(
-                "PAGO IMPUESTOS INTERNET",
-                "IGTF",
-                "GRANDES TRANSACCIONES",
-                "IMPUESTO",
-                "IMPTO",
-                "SENIAT",
-            ),
-        ),
-        ClassificationRule(
-            category_code="OTROS_EGRESOS",
-            any_tokens=("PAGO FOSPUCA", "N/D POS"),
-            needs_review=False,
-            reason=None,
-        ),
-    ),
-}
+UNIVERSAL_RULES: dict[MovementType, tuple[ClassificationRule, ...]] = {"NC": (), "ND": ()}
 
 _DEFAULT_CLASSIFICATION: dict[MovementType, tuple[CategoryCode, bool, str | None]] = {
     "NC": ("OTROS_CREDITOS", True, "Abono sin regla especifica - revisar en Columna H"),
