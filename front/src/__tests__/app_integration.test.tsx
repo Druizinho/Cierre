@@ -143,7 +143,7 @@ describe('CompanyWorkspace 2-Tab View & E2E Flow (BDV 604 tx & BDT 0175 230 tx)'
     });
   });
 
-  it('switches to Mesa de Trabajo, processes BDV (0102, 604 tx) PDF, renders Cuadro Abuela BEFORE alerts, and downloads Excel', async () => {
+  it('switches to Mesa de Trabajo, processes BDV (0102, 604 tx) PDF, renders Cuadro de Conciliacion Fiscal BEFORE alerts, and downloads Excel', async () => {
     const user = userEvent.setup();
 
     vi.spyOn(companiesApi, 'listCompanies').mockResolvedValueOnce(DEMO_COMPANIES);
@@ -194,8 +194,8 @@ describe('CompanyWorkspace 2-Tab View & E2E Flow (BDV 604 tx & BDT 0175 230 tx)'
     expect(within(badge).getByText(/SUDEBAN 0102/i)).toBeTruthy();
     expect(within(badge).getByText(/604 movimientos/i)).toBeTruthy();
 
-    // Summary-first hierarchy: MonthlySummaryCard (2_Cuadro_Abuela) appears BEFORE UnclassifiedRowsBanner
-    const summarySection = screen.getByLabelText(/Resumen mensual contable y Cuadro Abuela/i);
+    // Summary-first hierarchy: MonthlySummaryCard (2_Conciliacion_Fiscal) appears BEFORE UnclassifiedRowsBanner
+    const summarySection = screen.getByLabelText(/Resumen mensual contable y Cuadro de Conciliacion Fiscal/i);
     const alertsSection = screen.getByLabelText(/Alertas de clasificacion manual/i);
     expect(
       summarySection.compareDocumentPosition(alertsSection) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -276,7 +276,7 @@ describe('CompanyWorkspace 2-Tab View & E2E Flow (BDV 604 tx & BDT 0175 230 tx)'
     expect(screen.getByText('154 debitos / 76 creditos')).toBeTruthy();
     expect(document.querySelectorAll('tr[data-excel-row]')).toHaveLength(11);
 
-    const summarySection = screen.getByLabelText(/Resumen mensual contable y Cuadro Abuela/i);
+    const summarySection = screen.getByLabelText(/Resumen mensual contable y Cuadro de Conciliacion Fiscal/i);
     const alertsSection = screen.getByLabelText(/Alertas de clasificacion manual/i);
     expect(
       summarySection.compareDocumentPosition(alertsSection) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -445,7 +445,17 @@ describe('Zero-Emoji & Neutral Placeholder Compliance Scan', () => {
     expect(filesToScan.length).toBeGreaterThan(10);
 
     const emojiRegex = /\p{Extended_Pictographic}/u;
-    const legacyRefRegex = new RegExp(['cyb' + 'er', 'cib' + 'er'].join('|'), 'i');
+    const legacyRefRegex = new RegExp(
+      [
+        'cyb' + 'er',
+        'cib' + 'er',
+        ['Cuadro', 'Abuela'].join(' '),
+        ['Cuadro', 'Abuela'].join('_'),
+        ['Cuadro', 'Abuela'].join(''),
+        ['1_Movimientos_Diarios', 'BDV'].join('_'),
+      ].join('|'),
+      'i',
+    );
     const violations: string[] = [];
     const legacyRefViolations: string[] = [];
 

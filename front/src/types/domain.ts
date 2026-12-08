@@ -259,7 +259,7 @@ export interface StatementDownloadResponse {
   expires_in: number;
 }
 
-export interface CuadroAbuelaRowSpec {
+export interface ConciliacionFiscalRowSpec {
   excelRow: number;
   code: string;
   label: string;
@@ -267,7 +267,7 @@ export interface CuadroAbuelaRowSpec {
   getValue: (totals: StatementTotalsSummary) => number;
 }
 
-export interface CuadroAbuelaRow {
+export interface ConciliacionFiscalRow {
   excelRow: number;
   code: string;
   label: string;

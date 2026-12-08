@@ -30,6 +30,8 @@ describe('UnclassifiedRowsBanner', () => {
     );
 
     expect(screen.getByText(/revision manual/i)).toBeTruthy();
+    expect(screen.getByText('1_Movimientos_Diarios')).toBeInTheDocument();
+    expect(screen.getByText('2_Conciliacion_Fiscal')).toBeInTheDocument();
     expect(screen.getByText(/Columna H \(Categoria Manual - Opcional\)/i)).toBeInTheDocument();
     expect(screen.getByText('118')).toBeTruthy();
     expect(screen.getByText('0120200010268')).toBeTruthy();
@@ -110,10 +112,146 @@ describe('UnclassifiedRowsBanner', () => {
       ).toBeInTheDocument();
     });
   });
+
+  it('renders searchbox, movement filter chips with counts, and live status counter, and filters interactively', async () => {
+    const user = userEvent.setup();
+    const alerts: ReviewAlertItem[] = [
+      ...BDV_SAMPLE_STATEMENT_604.unclassified_rows_detail,
+      {
+        excel_row: 510,
+        tx_date: '2026-10-28',
+        reference: '8800112233',
+        description: 'ABONO EXTRAORDINARIO CLIENTE VIP',
+        movement_type: 'NC',
+        amount: 3450.75,
+        assigned_category: 'OTROS_CREDITOS',
+        review_reason: 'Credito sin regla automatica en Columna H',
+      },
+    ];
+
+    const { container } = render(
+      <UnclassifiedRowsBanner unclassifiedCount={alerts.length} items={alerts} />,
+    );
+
+    const searchInput = screen.getByRole('searchbox', {
+      name: /Buscar alertas por concepto, referencia, fecha, fila o monto/i,
+    });
+    expect(searchInput).toBeInTheDocument();
+
+    const chipGroup = screen.getByRole('group', {
+      name: /Filtrar alertas por tipo de movimiento/i,
+    });
+    const allChip = within(chipGroup).getByRole('button', { name: /Todos \(3\)/i });
+    const ndChip = within(chipGroup).getByRole('button', { name: /Debitos ND \(2\)/i });
+    const ncChip = within(chipGroup).getByRole('button', { name: /Creditos NC \(1\)/i });
+
+    expect(allChip).toHaveAttribute('aria-pressed', 'true');
+    expect(ndChip).toHaveAttribute('aria-pressed', 'false');
+    expect(ncChip).toHaveAttribute('aria-pressed', 'false');
+
+    const status = screen.getByRole('status');
+    expect(status).toHaveAttribute('aria-live', 'polite');
+    expect(status).toHaveTextContent('Mostrando 3 de 3 alertas');
+
+    // Filter by NC chip
+    await user.click(ncChip);
+    expect(ncChip).toHaveAttribute('aria-pressed', 'true');
+    expect(allChip).toHaveAttribute('aria-pressed', 'false');
+    expect(status).toHaveTextContent('Mostrando 1 de 3 alertas');
+    expect(within(container.querySelector('tbody')!).getAllByRole('row')).toHaveLength(1);
+    expect(screen.getByText('8800112233')).toBeInTheDocument();
+
+    // Filter back to Todos and search by amount
+    await user.click(allChip);
+    expect(status).toHaveTextContent('Mostrando 3 de 3 alertas');
+
+    await user.type(searchInput, '-6.839,00 Bs');
+    expect(status).toHaveTextContent('Mostrando 1 de 3 alertas');
+    expect(screen.getByText('0120200010268')).toBeInTheDocument();
+
+    // Clear search using inline button and check focus returns to searchbox
+    const clearButton = screen.getByRole('button', { name: /Limpiar busqueda de alertas/i });
+    await user.click(clearButton);
+    expect(searchInput).toHaveValue('');
+    expect(searchInput).toHaveFocus();
+    expect(status).toHaveTextContent('Mostrando 3 de 3 alertas');
+  });
+
+  it('shows empty-filter state when no alerts match and resets both filters via Limpiar filtros', async () => {
+    const user = userEvent.setup();
+    render(
+      <UnclassifiedRowsBanner
+        unclassifiedCount={BDV_SAMPLE_STATEMENT_604.unclassified_rows_count}
+        items={BDV_SAMPLE_STATEMENT_604.unclassified_rows_detail}
+      />,
+    );
+
+    const searchInput = screen.getByRole('searchbox', {
+      name: /Buscar alertas por concepto, referencia, fecha, fila o monto/i,
+    });
+    const ncChip = screen.getByRole('button', { name: /Creditos NC \(0\)/i });
+
+    await user.click(ncChip);
+    await user.type(searchInput, 'inexistente');
+
+    expect(screen.getByRole('status')).toHaveTextContent('Mostrando 0 de 2 alertas');
+    expect(
+      screen.getByText('No se encontraron alertas que coincidan con los filtros aplicados.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+
+    const resetButton = screen.getByRole('button', { name: /Limpiar filtros/i });
+    await user.click(resetButton);
+
+    expect(searchInput).toHaveValue('');
+    expect(searchInput).toHaveFocus();
+    expect(screen.getByRole('button', { name: /Todos \(2\)/i })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.getByRole('status')).toHaveTextContent('Mostrando 2 de 2 alertas');
+    expect(screen.getByRole('table')).toBeInTheDocument();
+  });
+
+  it('resets searchQuery and movementFilter when items prop changes', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <UnclassifiedRowsBanner
+        unclassifiedCount={BDV_SAMPLE_STATEMENT_604.unclassified_rows_count}
+        items={BDV_SAMPLE_STATEMENT_604.unclassified_rows_detail}
+      />,
+    );
+
+    const searchInput = screen.getByRole('searchbox', {
+      name: /Buscar alertas por concepto, referencia, fecha, fila o monto/i,
+    });
+    expect(searchInput).toHaveAttribute('type', 'text');
+
+    await user.click(screen.getByRole('button', { name: /Debitos ND \(2\)/i }));
+    await user.type(searchInput, '0120200010268');
+    expect(screen.getByRole('status')).toHaveTextContent('Mostrando 1 de 2 alertas');
+
+    rerender(
+      <UnclassifiedRowsBanner
+        unclassifiedCount={BDT_SAMPLE_STATEMENT_230.unclassified_rows_count}
+        items={BDT_SAMPLE_STATEMENT_230.unclassified_rows_detail}
+      />,
+    );
+
+    expect(searchInput).toHaveValue('');
+    expect(
+      screen.getByRole('button', {
+        name: new RegExp(`Todos \\(${BDT_SAMPLE_STATEMENT_230.unclassified_rows_detail.length}\\)`, 'i'),
+      }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('status')).toHaveTextContent(
+      `Mostrando ${BDT_SAMPLE_STATEMENT_230.unclassified_rows_detail.length} de ${BDT_SAMPLE_STATEMENT_230.unclassified_rows_detail.length} alertas`,
+    );
+  });
 });
 
 describe('MonthlySummaryCard', () => {
-  it('renders all 4 inflow KPIs and all 11 rows (41..52) of 2_Cuadro_Abuela for BDV (604 tx)', async () => {
+  it('renders all 4 inflow KPIs and all 11 rows (41..52) of 2_Conciliacion_Fiscal for BDV (604 tx)', async () => {
     const user = userEvent.setup();
     const onDownload = vi.fn();
 
@@ -123,6 +261,16 @@ describe('MonthlySummaryCard', () => {
         onDownloadExcel={onDownload}
       />,
     );
+
+    expect(
+      screen.getByLabelText('Resumen mensual contable y Cuadro de Conciliacion Fiscal'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', {
+        level: 3,
+        name: 'Desglose Fiscal y Comisiones — 2_Conciliacion_Fiscal (Filas 41..52)',
+      }),
+    ).toBeInTheDocument();
 
     expect(screen.getByText(/0102 · Banco de Venezuela/)).toBeInTheDocument();
     const accountChip = screen.getByText(/0102\*\*\*\*7885/);

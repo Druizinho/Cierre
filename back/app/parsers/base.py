@@ -109,7 +109,7 @@ def infer_period_label(transactions: list[NormalizedTransaction]) -> str:
 def compute_statement_totals(
     transactions: list[NormalizedTransaction],
 ) -> tuple[StatementTotalsSummary, list[ReviewAlertItem]]:
-    """Compute statement totals, 11-row Cuadro Abuela breakdown, and review alerts."""
+    """Compute statement totals, 11-row Cuadro de Conciliacion Fiscal breakdown, and review alerts."""
     by_category: dict[str, float] = {code: 0.0 for code in ALL_CATEGORY_CODES}
     total_credits = 0.0
     total_debits = 0.0

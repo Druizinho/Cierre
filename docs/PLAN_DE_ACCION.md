@@ -8,7 +8,7 @@ Hoja de ruta en 3 fases activas y 1 diferida, con dependencias y criterios cuant
   `fastapi`, `uvicorn[standard]`, `pdfplumber`, `pymupdf`, `openpyxl`, `pydantic`, `python-multipart`, `pytest`, `httpx`, `supabase`, `pyjwt[crypto]`.
 * [x] **1.2. Pipeline y Excel:** Implementar `BankDetector`, `BDVParser` (`0102`), `BDTParser` (`0175`), `UniversalClassifier` y `ExcelExporter` según [ARCHITECTURE.md (Pipeline Multi-Banco)](ARCHITECTURE.md) y [CONTEXT.md (Códigos, Mapeos y Excel)](CONTEXT.md).
 * [x] **1.3. Pruebas Unitarias y Aceptación (`back/tests/`):**
-  * **BDV (`0102`):** Extrae exactamente **603 movimientos netos BDV + fila SI** (PDF de 39 páginas) y cuadra las 11 filas de `2_Cuadro_Abuela`.
+  * **BDV (`0102`):** Extrae exactamente **603 movimientos netos BDV + fila SI** (PDF de 39 páginas) y cuadra las 11 filas de `2_Conciliacion_Fiscal`.
   * **BDT (`0175`):** Extrae exactamente **230 movimientos (154 débitos / 76 créditos)** (PDF de 7 páginas) y clasifica POS, VDG, `CR. INM.` (`NC`/`ND`), mantenimiento, intereses e impuestos.
   * **Excel:** Libros `.xlsx` abren sin errores de fórmula en configuración Carta Horizontal (`fitToWidth=1`).
 
@@ -26,7 +26,7 @@ Hoja de ruta en 3 fases activas y 1 diferida, con dependencias y criterios cuant
 * [ ] **3.3. Verificación E2E:**
   * **BDV:** Login -> seleccionar empresa BDV -> subir PDF -> validar 604 tx, resumen, alertas y descarga `.xlsx`.
   * **BDT:** Seleccionar empresa BDT -> subir PDF -> validar autodetección `0175`, 230 tx (154 débitos / 76 créditos), resumen POS/VDG y descarga `.xlsx`.
-  * **Recálculo vivo:** Editar una celda de Columna I en Excel / LibreOffice Calc y comprobar recálculo automático de `2_Cuadro_Abuela`.
+  * **Recálculo vivo:** Editar una celda de Columna I en Excel / LibreOffice Calc y comprobar recálculo automático de `2_Conciliacion_Fiscal`.
 
 ## Fase 4: Expansión Futura (Diferida)
 

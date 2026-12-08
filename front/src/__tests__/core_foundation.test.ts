@@ -8,7 +8,7 @@ import {
   formatSignedBs,
   formatIntegerVE,
   formatDateVE,
-  buildCuadroAbuelaRows,
+  buildConciliacionFiscalRows,
   syncThemeColorMeta,
 } from '../utils/formatters';
 import {
@@ -82,16 +82,22 @@ describe('Venezuelan Financial Formatters', () => {
   });
 });
 
-describe('2_Cuadro_Abuela 11-row breakdown', () => {
+describe('2_Conciliacion_Fiscal 11-row breakdown', () => {
   it('builds exact 11 rows corresponding to Excel rows 41..52', () => {
-    const rows = buildCuadroAbuelaRows(SAMPLE_TOTALS);
+    const rows = buildConciliacionFiscalRows(SAMPLE_TOTALS);
     expect(rows).toHaveLength(11);
     expect(rows.map((r) => r.excelRow)).toEqual([41, 42, 43, 44, 45, 46, 47, 48, 49, 51, 52]);
 
+    const row42 = rows.find((r) => r.excelRow === 42);
     const row46 = rows.find((r) => r.excelRow === 46);
     const row51 = rows.find((r) => r.excelRow === 51);
     const row52 = rows.find((r) => r.excelRow === 52);
 
+    expect(row42).toMatchObject({
+      code: 'COMISION_PM_BDV',
+      kind: 'detail',
+      amount: SAMPLE_TOTALS.comision_pm_bdv,
+    });
     expect(row46).toMatchObject({
       code: 'SUBTOTAL_COMISIONES',
       kind: 'subtotal',

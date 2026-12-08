@@ -21,7 +21,7 @@ PWA para lectura determinista de estados de cuenta PDF (BDV `0102` y BDT `0175`)
   * **Documentos en Base de Datos:** Listado persistido en la tabla `generated_statements` de Supabase (disponible tras recargar la página).
 * **Descargas desde Supabase Storage:** Generación de URLs firmadas temporales (`SIGNED_URL_EXPIRES_IN`) para descargar tanto el libro generado (`.xlsx`) como el extracto original (`.pdf`).
 * **Parsers Deterministas Multi-Banco:** Soporte nativo para Banco de Venezuela (`BDV` / código SUDEBAN `0102`) y Banco Digital de los Trabajadores (`BDT` / código SUDEBAN `0175`).
-* **Exportación Excel con Fórmulas Dinámicas:** Generación del libro contable con hoja `2_Cuadro_Abuela` usando fórmulas Excel dinámicas bajo los 13 códigos universales.
+* **Exportación Excel con Fórmulas Dinámicas:** Generación del libro contable con hoja `2_Conciliacion_Fiscal` usando fórmulas Excel dinámicas bajo los 13 códigos universales.
 
 ## Estructura
 

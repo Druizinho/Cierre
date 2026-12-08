@@ -438,7 +438,7 @@ export function CompaniesPage() {
             }}
           >
             Registra la primera empresa cliente de la firma para procesar extractos bancarios
-            PDF y generar el Cuadro Abuela mensual.
+            PDF y generar el Cuadro de Conciliacion Fiscal mensual.
           </p>
           <button
             type="button"

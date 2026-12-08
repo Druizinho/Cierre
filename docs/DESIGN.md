@@ -43,7 +43,7 @@ Contenedor principal acotado a `--container-max: 1120px` centrado con padding re
   1. **Cabecera:** Volver (`ArrowLeft`), Razón Social, RIF y cuenta.
   2. **`PdfDropzone`:** Carga `.pdf`, período editable, progreso en RAM y badge de banco SUDEBAN autodetectado + total de movimientos.
   3. **`UnclassifiedRowsBanner` (condicional):** Visible si `unclassified_rows_count > 0`. Icono `AlertTriangle`, aviso para revisar Columna I del Excel y tabla (`tabular-nums`): Fila Excel, Fecha, Referencia, Concepto, Monto (`Bs`) y Categoría (`OTROS_EGRESOS`/`OTROS_CREDITOS`).
-  4. **`MonthlySummaryCard`:** KPIs de Entradas (`LIQ_POS`, `PAGO_MOVIL`, `ABONO_INT`, `OTROS_CREDITOS`), Total Salidas, botón `Descargar Excel (.xlsx)` (`Download`) y tabla de 2 columnas (`Concepto/Código` | `Monto Bs`) con las 11 filas (`41..52`) de `2_Cuadro_Abuela` definidas en [CONTEXT.md](CONTEXT.md).
+  4. **`MonthlySummaryCard`:** KPIs de Entradas (`LIQ_POS`, `PAGO_MOVIL`, `ABONO_INT`, `OTROS_CREDITOS`), Total Salidas, botón `Descargar Excel (.xlsx)` (`Download`) y tabla de 2 columnas (`Concepto/Código` | `Monto Bs`) con las 11 filas (`41..52`) de `2_Conciliacion_Fiscal` definidas en [CONTEXT.md](CONTEXT.md).
   5. **Historial:** Período, banco, PDF original, movimientos/alertas, fecha y descargas (`.xlsx` y `.pdf`).
 
 ### Estados Transversales Obligatorios

@@ -827,7 +827,7 @@ export function CompanyWorkspace() {
             onProcess={handleProcessPdf}
           />
 
-          {/* Seccion 2 (PRIMERO ANTES DE ALERTAS): Resultado Contable del Periodo (Cuadro Abuela) */}
+          {/* Seccion 2 (PRIMERO ANTES DE ALERTAS): Resultado Contable del Periodo (Cuadro de Conciliacion Fiscal) */}
           {activeStatement && (
             <MonthlySummaryCard
               statement={activeStatement}

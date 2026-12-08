@@ -5,7 +5,7 @@ import {
   type GeneratedStatementResponse,
 } from '../types/domain';
 import {
-  buildCuadroAbuelaRows,
+  buildConciliacionFiscalRows,
   formatIntegerVE,
   formatSignedBs,
 } from '../utils/formatters';
@@ -22,12 +22,12 @@ export function MonthlySummaryCard({
   isDownloading = false,
 }: MonthlySummaryCardProps) {
   const { totals_summary: totals } = statement;
-  const cuadroRows = buildCuadroAbuelaRows(totals);
+  const conciliacionRows = buildConciliacionFiscalRows(totals);
 
   return (
     <section
       className="card"
-      aria-label="Resumen mensual contable y Cuadro Abuela"
+      aria-label="Resumen mensual contable y Cuadro de Conciliacion Fiscal"
       style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}
     >
       <div className="card-header" style={{ marginBottom: 0, flexWrap: 'wrap' }}>
@@ -158,7 +158,7 @@ export function MonthlySummaryCard({
         </div>
       </div>
 
-      {/* Desglose de 11 Filas de 2_Cuadro_Abuela (Filas 41..52) */}
+      {/* Desglose de 11 Filas de 2_Conciliacion_Fiscal (Filas 41..52) */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
         <div
           style={{
@@ -170,7 +170,7 @@ export function MonthlySummaryCard({
           }}
         >
           <h3 style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
-            Desglose Fiscal y Comisiones — 2_Cuadro_Abuela (Filas 41..52)
+            Desglose Fiscal y Comisiones — 2_Conciliacion_Fiscal (Filas 41..52)
           </h3>
           <span className="tabular-nums" style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
             11 conceptos deterministas
@@ -188,7 +188,7 @@ export function MonthlySummaryCard({
               </tr>
             </thead>
             <tbody>
-              {cuadroRows.map((row) => {
+              {conciliacionRows.map((row) => {
                 const isTotal = row.kind === 'total';
                 const isSubtotal = row.kind === 'subtotal';
                 const isEmphasized = isTotal || isSubtotal;

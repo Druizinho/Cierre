@@ -229,11 +229,16 @@ class TestMultibankPipeline(unittest.TestCase):
             wb = openpyxl.load_workbook(io.BytesIO(xlsx_bytes), data_only=False)
             self.assertEqual(
                 wb.sheetnames,
-                ["1_Movimientos_Diarios_BDV", "2_Cuadro_Abuela_BDV", "3_Guia_Uso_Diario"],
+                [
+                    "1_Movimientos_Diarios",
+                    "2_Conciliacion_Fiscal",
+                    "3_Otros_Egresos",
+                    "4_Guia_Uso_Diario",
+                ],
             )
 
-            ws1 = wb["1_Movimientos_Diarios_BDV"]
-            ws2 = wb["2_Cuadro_Abuela_BDV"]
+            ws1 = wb["1_Movimientos_Diarios"]
+            ws2 = wb["2_Conciliacion_Fiscal"]
 
             self.assertIn(statement.sudeban_code, str(ws1["A1"].value))
             self.assertIn(statement.company_name, str(ws1["A2"].value))
@@ -248,16 +253,17 @@ class TestMultibankPipeline(unittest.TestCase):
             self.assertEqual(ws1.max_column, 9)
             self.assertIsNone(ws1["C4"].value)
             self.assertEqual(ws1["H7"].value, "Categoria Manual (Opcional)")
-            self.assertEqual(ws1["I7"].value, "[AUTO] Columna Cuadro Abuela")
+            self.assertEqual(ws1["I7"].value, "[AUTO] Categoria Contable")
 
             self.assertEqual(ws2.max_column, 9)
             self.assertEqual(ws2["I7"].value, "MOVIMIENTO NETO DEL DIA BS.")
             self.assertIsNone(ws2["D4"].value)
-            self.assertIn("$I$8:$I$657", str(ws2["B8"].value))
+            self.assertIn("'1_Movimientos_Diarios'!$I$8:$I$657", str(ws2["B8"].value))
+            self.assertIn("COMISION_PM_BDV", str(ws2["E43"].value))
             self.assertIn("IGTF_IMPUESTO", str(ws2["A49"].value))
-            self.assertIn("$I$8:$I$657", str(ws2["E49"].value))
+            self.assertIn("'1_Movimientos_Diarios'!$I$8:$I$657", str(ws2["E49"].value))
             self.assertIn("OTROS_EGRESOS", str(ws2["A53"].value))
-            self.assertIn("$I$8:$I$657", str(ws2["E53"].value))
+            self.assertIn("'1_Movimientos_Diarios'!$I$8:$I$657", str(ws2["E53"].value))
             self.assertEqual(ws2["E54"].value, "=E49+E53")
 
             first_tx = statement.transactions[0]
@@ -330,8 +336,8 @@ class TestMultibankPipeline(unittest.TestCase):
         )
         xlsx_bytes = export_statement_to_excel(statement)
         wb = openpyxl.load_workbook(io.BytesIO(xlsx_bytes), data_only=False)
-        ws1 = wb["1_Movimientos_Diarios_BDV"]
-        ws2 = wb["2_Cuadro_Abuela_BDV"]
+        ws1 = wb["1_Movimientos_Diarios"]
+        ws2 = wb["2_Conciliacion_Fiscal"]
 
         self.assertEqual(ws1.max_column, 9)
         self.assertEqual(ws2.max_column, 9)
@@ -339,10 +345,38 @@ class TestMultibankPipeline(unittest.TestCase):
         self.assertIn("667", str(ws1["G4"].value))
         self.assertIn("667", str(ws1["I4"].value))
         self.assertIn("667", str(ws2["A8"].value))
-        self.assertIn("$I$8:$I$667", str(ws2["E53"].value))
+        self.assertIn("'1_Movimientos_Diarios'!$I$8:$I$667", str(ws2["E53"].value))
         self.assertEqual(ws1["A667"].value, 660)
         self.assertIsNone(ws1["H667"].value)
         self.assertEqual(ws1["I667"].value, '=IF(LEN(TRIM(H667))>0,TRIM(H667),"PAGO_MOVIL")')
+
+        self.assertEqual(
+            wb.sheetnames,
+            [
+                "1_Movimientos_Diarios",
+                "2_Conciliacion_Fiscal",
+                "3_Otros_Egresos",
+                "4_Guia_Uso_Diario",
+            ],
+        )
+        ws3 = wb["3_Otros_Egresos"]
+        self.assertEqual(ws3["C4"].value, 0)
+        self.assertEqual(
+            ws3["F4"].value,
+            '=COUNTIF(\'1_Movimientos_Diarios\'!$I$8:$I$667,"OTROS_EGRESOS")',
+        )
+        self.assertIn("'1_Movimientos_Diarios'!$I$8:$I$667", str(ws3["I4"].value))
+        self.assertEqual(ws3["F5"].value, 0)
+        self.assertEqual(ws3["G5"].value, "Control Conciliacion Fiscal (Fila 53 Bs.):")
+        self.assertEqual(ws3["I5"].value, "='2_Conciliacion_Fiscal'!E53")
+        self.assertIn("Sin movimientos clasificados inicialmente como OTROS_EGRESOS", str(ws3["A8"].value))
+        self.assertEqual(ws3["G8"].value, 0.0)
+        self.assertEqual(ws3["H8"].value, "SIN_PENDIENTES")
+        self.assertEqual(ws3["I8"].value, 0.0)
+        self.assertEqual(ws3["A9"].value, "TOTAL OTROS EGRESOS EXPORTADOS")
+        self.assertEqual(ws3["G9"].value, "=SUM(G8:G8)")
+        self.assertEqual(ws3["H9"].value, 0)
+        self.assertEqual(ws3["I9"].value, "=SUM(I8:I8)")
 
     def test_bancamiga_excel_exporter_and_reconciliation(self) -> None:
         from app.exporters.excel_exporter import export_statement_to_excel, save_statement_excel
@@ -357,11 +391,16 @@ class TestMultibankPipeline(unittest.TestCase):
         wb = openpyxl.load_workbook(io.BytesIO(xlsx_bytes), data_only=False)
         self.assertEqual(
             wb.sheetnames,
-            ["1_Movimientos_Diarios_BDV", "2_Cuadro_Abuela_BDV", "3_Guia_Uso_Diario"],
+            [
+                "1_Movimientos_Diarios",
+                "2_Conciliacion_Fiscal",
+                "3_Otros_Egresos",
+                "4_Guia_Uso_Diario",
+            ],
         )
 
-        ws1 = wb["1_Movimientos_Diarios_BDV"]
-        ws2 = wb["2_Cuadro_Abuela_BDV"]
+        ws1 = wb["1_Movimientos_Diarios"]
+        ws2 = wb["2_Conciliacion_Fiscal"]
 
         self.assertIn("0172", str(ws1["A1"].value))
         self.assertIn("ESPACIO ORB C.A.", str(ws1["A2"].value))
@@ -378,9 +417,9 @@ class TestMultibankPipeline(unittest.TestCase):
             self.assertIn("SMALL(", formula)
             self.assertIn("COUNTIF(", formula)
 
-        # SUMIFS formulas in Cuadro Abuela intact referencing $I$8:$I$657
+        # SUMIFS formulas in Cuadro de Conciliacion Fiscal intact referencing '1_Movimientos_Diarios'!$I$8:$I$657
         for col_letter in ("B", "C", "D", "E", "F", "G", "H"):
-            self.assertIn("$I$8:$I$657", str(ws2[f"{col_letter}8"].value))
+            self.assertIn("'1_Movimientos_Diarios'!$I$8:$I$657", str(ws2[f"{col_letter}8"].value))
             self.assertEqual(ws2[f"{col_letter}39"].value, f"=SUM({col_letter}8:{col_letter}38)")
         for cat_row, expected_cat in (
             (42, "COMISION_PM_OTROS"),
@@ -392,7 +431,8 @@ class TestMultibankPipeline(unittest.TestCase):
             (53, "OTROS_EGRESOS"),
         ):
             self.assertIn(expected_cat, str(ws2[f"A{cat_row}"].value))
-            self.assertIn("$I$8:$I$657", str(ws2[f"E{cat_row}"].value))
+            self.assertIn("'1_Movimientos_Diarios'!$I$8:$I$657", str(ws2[f"E{cat_row}"].value))
+            self.assertIn(f'"{expected_cat}"', str(ws2[f"E{cat_row}"].value))
         self.assertEqual(ws2["E47"].value, "=SUM(E42:E46)")
         self.assertEqual(ws2["E48"].value, "=B39")
         self.assertEqual(ws2["E50"].value, "=D39")
@@ -438,16 +478,16 @@ class TestMultibankPipeline(unittest.TestCase):
             for col in range(2, 9):
                 self.assertIsNone(ws1.cell(r, col).value)
 
-        # Exact arithmetic reconciliation between Hoja 1 F/G/I and Cuadro Abuela categories
+        # Exact arithmetic reconciliation between Hoja 1 F/G/I and Cuadro de Conciliacion Fiscal categories
         self.assertEqual(round(sum_col_f, 2), 2246116.71)
         self.assertEqual(round(sum_col_g, 2), 2254006.98)
         rounded_sheet_cats = {k: round(v, 2) for k, v in category_sums.items()}
         self.assertEqual(rounded_sheet_cats, statement.totals.by_category)
-        col_h_abuela = round(
+        col_h_conciliacion = round(
             rounded_sheet_cats["IGTF_IMPUESTO"] + rounded_sheet_cats["OTROS_EGRESOS"],
             2,
         )
-        self.assertEqual(col_h_abuela, 2225604.10)
+        self.assertEqual(col_h_conciliacion, 2225604.10)
 
     def test_router_and_app_import_safe(self) -> None:
         from app import main as app_main
@@ -684,6 +724,319 @@ class TestMultibankPipeline(unittest.TestCase):
             parse_statement_pdf(BANCAMIGA_PDF, bank_code="BDV")
         with self.assertRaises(ValueError):
             parse_statement_pdf(BDT_PDF, bank_code="BANCAMIGA")
+
+    def _assert_clean_workbook(self, wb: openpyxl.Workbook, check_legacy: bool = True) -> None:
+        import re
+
+        emoji_re = re.compile(r"[\U0001F000-\U0001FAFF\u2600-\u27BF\u2300-\u23FF\u2B50\uFE0F\u200D]")
+        legacy_markers = (
+            "CYBER CAFE",
+            "BDVenlinea",
+            "DATOS_OCT2026",
+            "1_Movimientos_Diarios_BDV",
+            "2_Cuadro_Abuela",
+            "Cuadro Abuela",
+            "Cuadro de Abuela",
+        )
+        defined_name_legacy = ("1_Movimientos_Diarios_BDV", "2_Cuadro_Abuela")
+        forbidden_xlfn = ("_xlfn.", "XLOOKUP(", "FILTER(", "UNIQUE(")
+
+        for defn in wb.defined_names.values():
+            attr = str(getattr(defn, "attr_text", "") or "")
+            for marker in defined_name_legacy:
+                self.assertNotIn(
+                    marker.upper(),
+                    attr.upper(),
+                    f"Legacy sheet reference {marker} in workbook defined_name: {attr!r}",
+                )
+
+        for sheet_name in wb.sheetnames:
+            ws = wb[sheet_name]
+            for defn in ws.defined_names.values():
+                attr = str(getattr(defn, "attr_text", "") or "")
+                for marker in defined_name_legacy:
+                    self.assertNotIn(
+                        marker.upper(),
+                        attr.upper(),
+                        f"Legacy sheet reference {marker} in {sheet_name} defined_name: {attr!r}",
+                    )
+            print_area = str(ws.print_area or "")
+            for marker in defined_name_legacy:
+                self.assertNotIn(
+                    marker.upper(),
+                    print_area.upper(),
+                    f"Legacy sheet reference {marker} in {sheet_name} print_area: {print_area!r}",
+                )
+            if check_legacy:
+                for hf_attr in ("oddHeader", "oddFooter"):
+                    hf = getattr(ws, hf_attr, None)
+                    if hf is None:
+                        continue
+                    for slot in ("left", "center", "right"):
+                        part = getattr(hf, slot, None)
+                        text = str(getattr(part, "text", "") or "")
+                        for marker in legacy_markers:
+                            self.assertNotIn(
+                                marker.upper(),
+                                text.upper(),
+                                f"Legacy marker {marker} in {sheet_name} {hf_attr}.{slot}: {text!r}",
+                            )
+            for row in ws.iter_rows():
+                for cell in row:
+                    val = cell.value
+                    if not isinstance(val, str):
+                        continue
+                    self.assertIsNone(
+                        emoji_re.search(val),
+                        f"Emoji/symbol found in {sheet_name}!{cell.coordinate}: {val!r}",
+                    )
+                    if check_legacy:
+                        for marker in legacy_markers:
+                            self.assertNotIn(
+                                marker.upper(),
+                                val.upper(),
+                                f"Legacy marker {marker} in {sheet_name}!{cell.coordinate}: {val!r}",
+                            )
+                    if val.startswith("="):
+                        for fn_marker in forbidden_xlfn:
+                            self.assertNotIn(
+                                fn_marker.upper(),
+                                val.upper(),
+                                f"Incompatible formula {fn_marker} in {sheet_name}!{cell.coordinate}: {val!r}",
+                            )
+
+    def test_otros_egresos_and_guia_uso_across_all_banks(self) -> None:
+        from app.exporters.excel_exporter import export_statement_to_excel
+
+        for pdf_path in (BDV_PDF, BDT_PDF, BANCAMIGA_PDF):
+            statement = _parse_cached_sample(pdf_path)
+            xlsx_bytes = export_statement_to_excel(statement)
+            wb = openpyxl.load_workbook(io.BytesIO(xlsx_bytes), data_only=False)
+
+            self.assertEqual(
+                wb.sheetnames,
+                [
+                    "1_Movimientos_Diarios",
+                    "2_Conciliacion_Fiscal",
+                    "3_Otros_Egresos",
+                    "4_Guia_Uso_Diario",
+                ],
+            )
+            self._assert_clean_workbook(wb, check_legacy=True)
+
+            ws3 = wb["3_Otros_Egresos"]
+            ws4 = wb["4_Guia_Uso_Diario"]
+            otros_txs = [tx for tx in statement.transactions if tx.category_code == "OTROS_EGRESOS"]
+            self.assertGreater(len(otros_txs), 0)
+
+            self.assertIn(statement.bank_name.upper(), str(ws3["A1"].value))
+            self.assertIn(statement.sudeban_code, str(ws3["A1"].value))
+            self.assertIn(statement.company_name, str(ws3["A2"].value))
+            self.assertIn(statement.account_number, str(ws3["A2"].value))
+            self.assertIn(statement.period_label, str(ws3["A2"].value))
+            self.assertEqual(ws3["C4"].value, len(otros_txs))
+            self.assertEqual(
+                ws3["F4"].value,
+                '=COUNTIF(\'1_Movimientos_Diarios\'!$I$8:$I$657,"OTROS_EGRESOS")',
+            )
+            self.assertIn("'1_Movimientos_Diarios'!$I$8:$I$657", str(ws3["I4"].value))
+            self.assertEqual(
+                ws3["F5"].value,
+                f'=COUNTIF(H8:H{7 + len(otros_txs)},"<>OTROS_EGRESOS")',
+            )
+            self.assertEqual(ws3["G5"].value, "Control Conciliacion Fiscal (Fila 53 Bs.):")
+            self.assertEqual(ws3["I5"].value, "='2_Conciliacion_Fiscal'!E53")
+            self.assertIn(statement.bank_code, str(ws3["E7"].value))
+            self.assertEqual(ws3.freeze_panes, "A8")
+
+            total_exported = 0.0
+            for idx, tx in enumerate(otros_txs):
+                r = 8 + idx
+                src_row = 7 + tx.row_index
+                self.assertEqual(ws3.cell(r, 1).value, idx + 1)
+                self.assertEqual(ws3.cell(r, 2).value, src_row)
+                self.assertIsInstance(ws3.cell(r, 3).value, datetime.date)
+                self.assertEqual(ws3.cell(r, 3).number_format, "DD/MM/YYYY")
+                self.assertEqual(ws3.cell(r, 4).value, str(tx.reference or ""))
+                self.assertEqual(ws3.cell(r, 4).number_format, "@")
+                self.assertEqual(ws3.cell(r, 5).value, tx.description)
+                self.assertEqual(ws3.cell(r, 6).value, tx.movement_type)
+                expected_amount = float(abs(tx.debit) if tx.movement_type == "ND" else abs(tx.credit))
+                self.assertEqual(ws3.cell(r, 7).value, expected_amount)
+                total_exported += expected_amount
+                self.assertEqual(ws3.cell(r, 8).value, f"='1_Movimientos_Diarios'!I{src_row}")
+                fill_rgb = str(ws3.cell(r, 8).fill.start_color.rgb or "")
+                if tx.needs_review:
+                    self.assertTrue(fill_rgb.endswith("FEF3C7"))
+                self.assertEqual(ws3.cell(r, 9).value, f'=IF(H{r}="OTROS_EGRESOS",G{r},0)')
+
+            self.assertAlmostEqual(total_exported, statement.totals.otros_egresos, places=2)
+            total_row = 7 + len(otros_txs) + 1
+            self.assertEqual(ws3.cell(total_row, 1).value, "TOTAL OTROS EGRESOS EXPORTADOS")
+            self.assertEqual(ws3.cell(total_row, 7).value, f"=SUM(G8:G{total_row - 1})")
+            self.assertEqual(ws3.cell(total_row, 8).value, f'=COUNTIF(H8:H{total_row - 1},"OTROS_EGRESOS")')
+            self.assertEqual(ws3.cell(total_row, 9).value, f"=SUM(I8:I{total_row - 1})")
+
+            # 4_Guia_Uso_Diario checks
+            self.assertIn(statement.bank_name.upper(), str(ws4["A1"].value))
+            self.assertIn(statement.sudeban_code, str(ws4["A1"].value))
+            self.assertIn(statement.company_name, str(ws4["A2"].value))
+            self.assertIn(statement.account_number, str(ws4["A2"].value))
+            self.assertIn(statement.period_label, str(ws4["A2"].value))
+            for step_num, row_num in enumerate(range(5, 13), start=1):
+                self.assertEqual(ws4.cell(row_num, 1).value, step_num)
+                self.assertTrue(str(ws4.cell(row_num, 2).value or "").strip())
+                self.assertTrue(str(ws4.cell(row_num, 3).value or "").strip())
+                self.assertTrue(str(ws4.cell(row_num, 4).value or "").strip())
+
+            guia_text = " ".join(
+                str(cell.value)
+                for row in ws4.iter_rows(max_row=12, max_col=4)
+                for cell in row
+                if cell.value is not None
+            )
+            for sheet_ref in (
+                "1_Movimientos_Diarios",
+                "2_Conciliacion_Fiscal",
+                "3_Otros_Egresos",
+                "4_Guia_Uso_Diario",
+            ):
+                self.assertIn(sheet_ref, guia_text)
+
+    def test_master_template_four_sheets_clean(self) -> None:
+        from app.exporters.excel_exporter import DEFAULT_TEMPLATE_PATH
+
+        self.assertTrue(DEFAULT_TEMPLATE_PATH.exists())
+        wb = openpyxl.load_workbook(DEFAULT_TEMPLATE_PATH, data_only=False)
+        self.assertEqual(
+            wb.sheetnames,
+            [
+                "1_Movimientos_Diarios",
+                "2_Conciliacion_Fiscal",
+                "3_Otros_Egresos",
+                "4_Guia_Uso_Diario",
+            ],
+        )
+        self._assert_clean_workbook(wb, check_legacy=True)
+
+        for prop_name in ("title", "subject", "description", "keywords", "creator", "lastModifiedBy"):
+            prop_val = str(getattr(wb.properties, prop_name, "") or "").upper()
+            self.assertNotIn("CYBER", prop_val, f"Found CYBER in wb.properties.{prop_name}")
+            self.assertNotIn("CIBER", prop_val, f"Found CIBER in wb.properties.{prop_name}")
+
+        for sheet_name in wb.sheetnames:
+            ws = wb[sheet_name]
+            for row in ws.iter_rows():
+                for cell in row:
+                    if isinstance(cell.value, str):
+                        upper_val = cell.value.upper()
+                        self.assertNotIn(
+                            "CYBER",
+                            upper_val,
+                            f"Found CYBER in {sheet_name}!{cell.coordinate}: {cell.value!r}",
+                        )
+                        self.assertNotIn(
+                            "CIBER",
+                            upper_val,
+                            f"Found CIBER in {sheet_name}!{cell.coordinate}: {cell.value!r}",
+                        )
+
+        ws1 = wb["1_Movimientos_Diarios"]
+        ws2 = wb["2_Conciliacion_Fiscal"]
+        ws3 = wb["3_Otros_Egresos"]
+        ws4 = wb["4_Guia_Uso_Diario"]
+        self.assertEqual(ws1["I7"].value, "[AUTO] Categoria Contable")
+        self.assertIn("COMISION_PM_BDV", str(ws2["A43"].value))
+        self.assertIn("COMISION_PM_BDV", str(ws2["E43"].value))
+        self.assertIn("CONTROL MULTIBANCO (SUDEBAN)", str(ws3["A1"].value))
+        self.assertEqual(ws3["C4"].value, 0)
+        self.assertEqual(ws3["F5"].value, 0)
+        self.assertEqual(ws3["G5"].value, "Control Conciliacion Fiscal (Fila 53 Bs.):")
+        self.assertEqual(ws3["I5"].value, "='2_Conciliacion_Fiscal'!E53")
+        self.assertEqual(ws3["H8"].value, "SIN_PENDIENTES")
+        self.assertEqual(ws3["H9"].value, 0)
+
+        self.assertEqual(
+            ws4["A1"].value,
+            "GUIA DE USO DIARIO Y CONCILIACION CONTABLE MULTIBANCO (SUDEBAN)",
+        )
+        for step_num, row_num in enumerate(range(5, 13), start=1):
+            self.assertEqual(ws4.cell(row_num, 1).value, step_num)
+
+    def test_legacy_template_migration_idempotent(self) -> None:
+        from openpyxl.workbook.defined_name import DefinedName
+
+        from app.exporters.excel_exporter import (
+            SHEET_CONCILIACION,
+            SHEET_MOVIMIENTOS,
+            _migrate_template_workbook,
+        )
+
+        wb = openpyxl.Workbook()
+        ws1 = wb.active
+        ws1.title = "1_Movimientos_Diarios_BDV"
+        ws1["I7"] = "[AUTO] Columna Cuadro Abuela"
+        ws1.print_area = "$A$1:$I$657"
+
+        ws2 = wb.create_sheet("2_Cuadro_Abuela_BDV")
+        ws2["A6"] = "CONCILIACION DIARIA AUTOMATICA (VINCULADA A HOJA 1: 1_Movimientos_Diarios_BDV)"
+        ws2["B8"] = (
+            '=SUMIFS(\'1_Movimientos_Diarios_BDV\'!$F$8:$F$657,'
+            '\'1_Movimientos_Diarios_BDV\'!$I$8:$I$657,"MTO_CTA")'
+        )
+        ws2["A43"] = "2. Comisiones Pago Movil Mismo Banco BDV [COMISION_PM_BDV]"
+        ws2["E43"] = (
+            '=SUMIFS(\'1_Movimientos_Diarios_BDV\'!$F$8:$F$657,'
+            '\'1_Movimientos_Diarios_BDV\'!$I$8:$I$657,"COMISION_PM_BDV")'
+        )
+        ws2["F54"] = "Resumen del Cuadro Abuela"
+        ws2.print_area = "$A$1:$I$54"
+
+        wb.defined_names.add(
+            DefinedName(
+                name="LegacyMovRange",
+                attr_text="'1_Movimientos_Diarios_BDV'!$A$1:$I$657",
+            )
+        )
+        wb.defined_names.add(
+            DefinedName(
+                name="LegacyConcilRange",
+                attr_text="'2_Cuadro_Abuela_BDV'!$A$1:$I$54",
+            )
+        )
+
+        # First run migrates; second run must be strictly idempotent
+        for _ in range(2):
+            m_ws1, m_ws2 = _migrate_template_workbook(wb)
+            self.assertEqual(m_ws1.title, SHEET_MOVIMIENTOS)
+            self.assertEqual(m_ws2.title, SHEET_CONCILIACION)
+            self.assertEqual(wb.sheetnames[:2], [SHEET_MOVIMIENTOS, SHEET_CONCILIACION])
+            self.assertEqual(m_ws1["I7"].value, "[AUTO] Categoria Contable")
+            self.assertEqual(
+                m_ws2["A6"].value,
+                "CONCILIACION DIARIA AUTOMATICA (VINCULADA A HOJA 1: 1_Movimientos_Diarios)",
+            )
+            self.assertEqual(
+                m_ws2["B8"].value,
+                '=SUMIFS(\'1_Movimientos_Diarios\'!$F$8:$F$657,'
+                '\'1_Movimientos_Diarios\'!$I$8:$I$657,"MTO_CTA")',
+            )
+            self.assertIn("[COMISION_PM_BDV]", str(m_ws2["A43"].value))
+            self.assertEqual(
+                m_ws2["E43"].value,
+                '=SUMIFS(\'1_Movimientos_Diarios\'!$F$8:$F$657,'
+                '\'1_Movimientos_Diarios\'!$I$8:$I$657,"COMISION_PM_BDV")',
+            )
+            self.assertEqual(m_ws2["F54"].value, "Resumen del Cuadro de Conciliacion Fiscal")
+            self.assertEqual(
+                wb.defined_names["LegacyMovRange"].attr_text,
+                "'1_Movimientos_Diarios'!$A$1:$I$657",
+            )
+            self.assertEqual(
+                wb.defined_names["LegacyConcilRange"].attr_text,
+                "'2_Conciliacion_Fiscal'!$A$1:$I$54",
+            )
+            self._assert_clean_workbook(wb, check_legacy=True)
 
 
 if __name__ == "__main__":

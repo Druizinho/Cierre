@@ -1,7 +1,7 @@
 import {
   SUDEBAN_BANKS,
-  type CuadroAbuelaRow,
-  type CuadroAbuelaRowSpec,
+  type ConciliacionFiscalRow,
+  type ConciliacionFiscalRowSpec,
   type StatementTotalsSummary,
   type SudebanBank,
   type ThemeMode,
@@ -78,7 +78,7 @@ export function formatDateVE(isoDate: string | null | undefined): string {
   return trimmed;
 }
 
-export const CUADRO_ABUELA_SPECS: readonly CuadroAbuelaRowSpec[] = [
+export const CONCILIACION_FISCAL_SPECS: readonly ConciliacionFiscalRowSpec[] = [
   {
     excelRow: 41,
     code: 'COMISION_PM_OTROS',
@@ -158,8 +158,8 @@ export const CUADRO_ABUELA_SPECS: readonly CuadroAbuelaRowSpec[] = [
   },
 ] as const;
 
-export function buildCuadroAbuelaRows(totals: StatementTotalsSummary): CuadroAbuelaRow[] {
-  return CUADRO_ABUELA_SPECS.map((spec) => ({
+export function buildConciliacionFiscalRows(totals: StatementTotalsSummary): ConciliacionFiscalRow[] {
+  return CONCILIACION_FISCAL_SPECS.map((spec) => ({
     excelRow: spec.excelRow,
     code: spec.code,
     label: spec.label,

@@ -327,10 +327,10 @@ def test_live_supabase_cleanup_and_multibank_e2e() -> None:
                 downloaded_bytes[(bank_code, file_type)] = file_resp.content
 
         wb = openpyxl.load_workbook(io.BytesIO(downloaded_bytes[("BDV", "xlsx")]), data_only=False)
-        assert "1_Movimientos_Diarios_BDV" in wb.sheetnames
-        assert "2_Cuadro_Abuela_BDV" in wb.sheetnames
+        assert "1_Movimientos_Diarios" in wb.sheetnames
+        assert "2_Conciliacion_Fiscal" in wb.sheetnames
 
-        ws2 = wb["2_Cuadro_Abuela_BDV"]
+        ws2 = wb["2_Conciliacion_Fiscal"]
         a8_val = str(ws2["A8"].value or "")
         assert a8_val.startswith("=IF(COUNT(")
 
@@ -343,4 +343,4 @@ def test_live_supabase_cleanup_and_multibank_e2e() -> None:
         for col_letter in ("B", "C", "D", "E", "F", "G", "H"):
             summary_formula = str(ws2[f"{col_letter}8"].value or "")
             assert "SUMIFS(" in summary_formula
-            assert "'1_Movimientos_Diarios_BDV'" in summary_formula
+            assert "'1_Movimientos_Diarios'" in summary_formula

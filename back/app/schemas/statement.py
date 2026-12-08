@@ -38,7 +38,7 @@ ALL_CATEGORY_CODES: tuple[str, ...] = (
 
 class NormalizedTransaction(BaseModel):
     row_index: int = Field(..., description="1-based movement index (Excel row = 7 + row_index)")
-    excel_row: int = Field(..., description="Exact row number in 1_Movimientos_Diarios_BDV (starts at 8)")
+    excel_row: int = Field(..., description="Exact row number in 1_Movimientos_Diarios (starts at 8)")
     tx_date: date
     reference: str = ""
     description: str
