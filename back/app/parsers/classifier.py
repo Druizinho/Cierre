@@ -129,7 +129,14 @@ BANK_RULES: dict[str, dict[MovementType, tuple[ClassificationRule, ...]]] = {
             ClassificationRule(category_code="ABONO_INT", any_tokens=("PAGO DE INTERESES",)),
             ClassificationRule(
                 category_code="PAGO_MOVIL",
-                any_tokens=("PAGO DE PROVEEDORES OTROS BANCOS", "CREDITO INMEDIATO"),
+                any_tokens=(
+                    "PAGO DE PROVEEDORES OTROS BANCOS",
+                    "CREDITO INMEDIATO",
+                    "NC TRANSF.",
+                    "NC TRANSF ",
+                    "ENTRADAS DE FONDOS BCV",
+                    "ENTRADA DE FONDOS BCV",
+                ),
             ),
         ),
         "ND": (
@@ -148,11 +155,26 @@ BANK_RULES: dict[str, dict[MovementType, tuple[ClassificationRule, ...]]] = {
                     "COMISION P2P",
                     "COMISION P2C",
                     "COMISION C2P",
+                    "COMISION PAGO MOVIL",
                 ),
             ),
             ClassificationRule(
                 category_code="COMISION_TRANSF",
-                any_tokens=("COMISION SOLICITUD TRANSF",),
+                any_tokens=(
+                    "COMISION SOLICITUD TRANSF",
+                    "COMISION CREDITO INMEDIATO",
+                    "COMISION DEBITO INMEDIATO",
+                    "COMISION TRANSFERENCIA",
+                    "COMISION LBTR",
+                ),
+            ),
+            ClassificationRule(
+                category_code="COMISION_POS",
+                any_tokens=("COMISION POS", "COMISION PUNTO DE VENTA"),
+            ),
+            ClassificationRule(
+                category_code="IGTF_IMPUESTO",
+                any_tokens=("IGTF", "IMPUESTO GRANDES TRANSACCIONES"),
             ),
         ),
     },

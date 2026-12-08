@@ -4,12 +4,17 @@ from __future__ import annotations
 
 import datetime
 import io
+from collections import defaultdict
 from copy import copy
 from pathlib import Path
 from typing import TYPE_CHECKING
+import xml.etree.ElementTree as ET
+import zipfile
 
 import openpyxl
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils.datetime import to_excel
+from openpyxl.workbook.properties import CalcProperties
 
 if TYPE_CHECKING:
     from openpyxl.worksheet.worksheet import Worksheet
@@ -331,6 +336,7 @@ def _migrate_template_workbook(wb: openpyxl.Workbook) -> tuple[Worksheet, Worksh
         ws2.title = SHEET_CONCILIACION
 
     ws1["I7"] = "[AUTO] Categoria Contable"
+    ws2["E7"] = "CREDITO / PAGO MOVIL Y TRANSF. BS."
 
     for ws in (ws1, ws2):
         for row in ws.iter_rows():
@@ -694,6 +700,7 @@ def _neutralize_master_headers(wb: openpyxl.Workbook) -> None:
     ws1["I7"] = "[AUTO] Categoria Contable"
     ws2["A1"] = "CONTROL MULTIBANCO (SUDEBAN) - CUADRO DE CONCILIACION DIARIA DE ESTADO DE CUENTA"
     ws2["A2"] = "Plantilla Maestra Multibanco | RESUMEN AUTOMATICO POR DIA Y CATEGORIA"
+    ws2["E7"] = "CREDITO / PAGO MOVIL Y TRANSF. BS."
     ws2["A46"] = "5. Otras Comisiones y Servicios Bancarios [COMISION_OTRA]"
     ws2["F48"] = "Cargo mensual por mantenimiento de cuenta juridica"
     ws1.oddHeader.left.text = "Control Multibanco (SUDEBAN) - Movimientos Diarios"
@@ -709,6 +716,272 @@ def _neutralize_master_headers(wb: openpyxl.Workbook) -> None:
     wb.properties.lastModifiedBy = "Cierre Contable"
 
 
+def _configure_workbook_calculation(wb: openpyxl.Workbook) -> None:
+    """Configure auto calculation and recalculation on load for Excel compatibility."""
+    if wb.calculation is None:
+        wb.calculation = CalcProperties(calcMode="auto", fullCalcOnLoad=True)
+    else:
+        wb.calculation.calcMode = "auto"
+        wb.calculation.fullCalcOnLoad = True
+
+
+def _format_cached_number(val: int | float) -> str:
+    if isinstance(val, int) and not isinstance(val, bool):
+        return str(val)
+    rounded = round(float(val), 2)
+    if rounded == 0.0:
+        return "0"
+    if rounded.is_integer():
+        return str(int(rounded))
+    return f"{rounded:.2f}".rstrip("0").rstrip(".")
+
+
+def _compute_cached_values_map(
+    statement: ParsedStatement | None,
+    end_row: int,
+) -> dict[str, dict[str, str | int | float]]:
+    """Compute exact cached values for every formula cell across sheets 1, 2, and 3."""
+    txs = statement.transactions if statement is not None else []
+
+    sheet1_vals: dict[str, str | int | float] = {
+        "E4": round(sum(float(tx.debit) for tx in txs), 2) if txs else 0,
+        "G4": round(sum(float(tx.credit) for tx in txs), 2) if txs else 0,
+        "I4": len(txs),
+    }
+    for tx in txs:
+        sheet1_vals[f"I{7 + tx.row_index}"] = tx.category_code
+    for r in range(TEMPLATE_START_ROW + len(txs), end_row + 1):
+        sheet1_vals[f"I{r}"] = ""
+
+    txs_by_date: dict[datetime.date, list] = defaultdict(list)
+    cat_debits: dict[str, float] = defaultdict(float)
+    for tx in txs:
+        d = tx.tx_date.date() if isinstance(tx.tx_date, datetime.datetime) else tx.tx_date
+        txs_by_date[d].append(tx)
+        cat_debits[tx.category_code] += float(tx.debit)
+
+    active_dates = sorted(txs_by_date.keys())[:31]
+    sheet2_vals: dict[str, str | int | float] = {"C4": len(active_dates)}
+    col_totals: dict[str, float] = {
+        col: 0.0 for col in ("B", "C", "D", "E", "F", "G", "H", "I")
+    }
+
+    for idx in range(31):
+        r = 8 + idx
+        if idx < len(active_dates):
+            d = active_dates[idx]
+            day_txs = txs_by_date[d]
+            b_val = round(
+                sum(float(tx.debit) for tx in day_txs if tx.category_code == "MTO_CTA"),
+                2,
+            )
+            c_val = round(
+                sum(float(tx.credit) for tx in day_txs if tx.category_code == "ABONO_INT"),
+                2,
+            )
+            d_val = round(
+                sum(float(tx.debit) for tx in day_txs if tx.category_code == "RET_ISLR"),
+                2,
+            )
+            e_val = round(
+                sum(float(tx.credit) for tx in day_txs if tx.category_code == "PAGO_MOVIL"),
+                2,
+            )
+            f_val = round(
+                sum(
+                    float(tx.debit)
+                    for tx in day_txs
+                    if tx.category_code.startswith("COMISION")
+                ),
+                2,
+            )
+            g_val = round(
+                sum(
+                    float(tx.credit)
+                    for tx in day_txs
+                    if tx.category_code in ("LIQ_POS", "OTROS_CREDITOS")
+                ),
+                2,
+            )
+            h_val = round(
+                sum(
+                    float(tx.debit)
+                    for tx in day_txs
+                    if tx.category_code in ("OTROS_EGRESOS", "IGTF_IMPUESTO")
+                ),
+                2,
+            )
+            i_val = round(
+                (c_val + e_val + g_val) - (b_val + d_val + f_val + h_val),
+                2,
+            )
+            day_row = {
+                "A": int(round(to_excel(d))),
+                "B": b_val,
+                "C": c_val,
+                "D": d_val,
+                "E": e_val,
+                "F": f_val,
+                "G": g_val,
+                "H": h_val,
+                "I": i_val,
+            }
+            for col_letter, val in day_row.items():
+                sheet2_vals[f"{col_letter}{r}"] = val
+                if col_letter in col_totals:
+                    col_totals[col_letter] += float(val)
+        else:
+            for col_letter in ("A", "B", "C", "D", "E", "F", "G", "H", "I"):
+                sheet2_vals[f"{col_letter}{r}"] = ""
+
+    for col_letter in ("B", "C", "D", "E", "F", "G", "H", "I"):
+        sheet2_vals[f"{col_letter}39"] = round(col_totals[col_letter], 2)
+
+    e42 = round(cat_debits.get("COMISION_PM_OTROS", 0.0), 2)
+    e43 = round(cat_debits.get("COMISION_PM_BDV", 0.0), 2)
+    e44 = round(cat_debits.get("COMISION_TRANSF", 0.0), 2)
+    e45 = round(cat_debits.get("COMISION_POS", 0.0), 2)
+    e46 = round(cat_debits.get("COMISION_OTRA", 0.0), 2)
+    e47 = round(e42 + e43 + e44 + e45 + e46, 2)
+    e48 = round(col_totals["B"], 2)
+    e49 = round(cat_debits.get("IGTF_IMPUESTO", 0.0), 2)
+    e50 = round(col_totals["D"], 2)
+    e51 = round(e47 + e48 + e49, 2)
+    e52 = round(e51 + e50, 2)
+    e53 = round(cat_debits.get("OTROS_EGRESOS", 0.0), 2)
+    e54 = round(e49 + e53, 2)
+    sheet2_vals.update(
+        {
+            "E42": e42,
+            "E43": e43,
+            "E44": e44,
+            "E45": e45,
+            "E46": e46,
+            "E47": e47,
+            "E48": e48,
+            "E49": e49,
+            "E50": e50,
+            "E51": e51,
+            "E52": e52,
+            "E53": e53,
+            "E54": e54,
+        }
+    )
+
+    otros_txs = [tx for tx in txs if tx.category_code == "OTROS_EGRESOS"]
+    otros_total = round(
+        sum(
+            float(abs(tx.debit) if tx.movement_type == "ND" else abs(tx.credit))
+            for tx in otros_txs
+        ),
+        2,
+    )
+    sheet3_vals: dict[str, str | int | float] = {
+        "F4": len(otros_txs),
+        "I4": round(sum(float(tx.debit) for tx in otros_txs), 2) if otros_txs else 0,
+        "I5": e53,
+    }
+    if otros_txs:
+        sheet3_vals["F5"] = 0
+        for idx, tx in enumerate(otros_txs):
+            row_idx = 8 + idx
+            amount_val = round(
+                float(abs(tx.debit) if tx.movement_type == "ND" else abs(tx.credit)),
+                2,
+            )
+            sheet3_vals[f"H{row_idx}"] = tx.category_code
+            sheet3_vals[f"I{row_idx}"] = amount_val
+
+    total_row = (7 + len(otros_txs) + 1) if otros_txs else 9
+    sheet3_vals[f"G{total_row}"] = otros_total
+    if otros_txs:
+        sheet3_vals[f"H{total_row}"] = len(otros_txs)
+    sheet3_vals[f"I{total_row}"] = otros_total
+
+    return {
+        SHEET_MOVIMIENTOS: sheet1_vals,
+        SHEET_CONCILIACION: sheet2_vals,
+        SHEET_OTROS_EGRESOS: sheet3_vals,
+    }
+
+
+def _populate_xlsx_cached_values(
+    xlsx_bytes: bytes,
+    statement: ParsedStatement | None,
+    end_row: int,
+) -> bytes:
+    """Inject cached <v> values into OOXML worksheet XMLs while preserving <f> formulas."""
+    ns_main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    ns_rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    ns_pkg_rel = "http://schemas.openxmlformats.org/package/2006/relationships"
+
+    ET.register_namespace("", ns_main)
+    ET.register_namespace("r", ns_rel)
+    ET.register_namespace("mc", "http://schemas.openxmlformats.org/markup-compatibility/2006")
+    ET.register_namespace("x14ac", "http://schemas.microsoft.com/office/spreadsheetml/2009/9/ac")
+    ET.register_namespace("xr", "http://schemas.microsoft.com/office/spreadsheetml/2014/revision")
+    ET.register_namespace("xr2", "http://schemas.microsoft.com/office/spreadsheetml/2015/revision2")
+    ET.register_namespace("xr3", "http://schemas.microsoft.com/office/spreadsheetml/2016/revision3")
+
+    cached_by_sheet = _compute_cached_values_map(statement, end_row)
+
+    with zipfile.ZipFile(io.BytesIO(xlsx_bytes), "r") as zin:
+        wb_root = ET.fromstring(zin.read("xl/workbook.xml"))
+        rels_root = ET.fromstring(zin.read("xl/_rels/workbook.xml.rels"))
+        rel_targets = {
+            rel.get("Id"): rel.get("Target", "")
+            for rel in rels_root.findall(f"{{{ns_pkg_rel}}}Relationship")
+        }
+
+        path_to_sheet: dict[str, str] = {}
+        for sheet_el in wb_root.findall(f".//{{{ns_main}}}sheet"):
+            rid = sheet_el.get(f"{{{ns_rel}}}id")
+            sheet_name = sheet_el.get("name", "")
+            if rid and rid in rel_targets and sheet_name in cached_by_sheet:
+                target = rel_targets[rid].lstrip("/")
+                if not target.startswith("xl/"):
+                    target = f"xl/{target}"
+                path_to_sheet[target] = sheet_name
+
+        out_buf = io.BytesIO()
+        with zipfile.ZipFile(out_buf, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+            for item in zin.infolist():
+                raw_data = zin.read(item.filename)
+                if item.filename in path_to_sheet:
+                    sheet_name = path_to_sheet[item.filename]
+                    sheet_values = cached_by_sheet[sheet_name]
+                    ws_root = ET.fromstring(raw_data)
+                    f_tag = f"{{{ns_main}}}f"
+                    v_tag = f"{{{ns_main}}}v"
+                    for cell_el in ws_root.findall(f".//{{{ns_main}}}c"):
+                        coord = cell_el.get("r")
+                        if not coord or coord not in sheet_values:
+                            continue
+                        f_el = cell_el.find(f_tag)
+                        if f_el is None:
+                            continue
+
+                        for existing_v in cell_el.findall(v_tag):
+                            cell_el.remove(existing_v)
+
+                        val = sheet_values[coord]
+                        v_el = ET.Element(v_tag)
+                        if isinstance(val, str):
+                            cell_el.set("t", "str")
+                            v_el.text = val
+                        else:
+                            cell_el.attrib.pop("t", None)
+                            v_el.text = _format_cached_number(val)
+
+                        f_idx = list(cell_el).index(f_el)
+                        cell_el.insert(f_idx + 1, v_el)
+
+                    raw_data = ET.tostring(ws_root, encoding="utf-8", xml_declaration=True)
+                zout.writestr(item, raw_data)
+
+    return out_buf.getvalue()
+
+
 def sync_master_template(template_path: Path = DEFAULT_TEMPLATE_PATH) -> None:
     """Update the master Excel template in-place with the clean 4-sheet layout."""
     resolved = Path(template_path)
@@ -718,10 +991,15 @@ def sync_master_template(template_path: Path = DEFAULT_TEMPLATE_PATH) -> None:
     wb = openpyxl.load_workbook(resolved)
     _migrate_template_workbook(wb)
     _neutralize_master_headers(wb)
+    _configure_workbook_calculation(wb)
     ws3, ws4 = _prepare_extra_sheets(wb)
     _populate_otros_egresos_sheet(ws3, None, TEMPLATE_LAST_ROW)
     _populate_guia_uso_sheet(ws4, None)
-    wb.save(resolved)
+    output = io.BytesIO()
+    wb.save(output)
+    resolved.write_bytes(
+        _populate_xlsx_cached_values(output.getvalue(), None, TEMPLATE_LAST_ROW)
+    )
 
 
 def _copy_row_styles(ws, src_row: int, dst_row: int, max_col: int = 9) -> None:
@@ -863,10 +1141,11 @@ def export_statement_to_excel(
     ws3, ws4 = _prepare_extra_sheets(wb)
     _populate_otros_egresos_sheet(ws3, statement, end_row)
     _populate_guia_uso_sheet(ws4, statement)
+    _configure_workbook_calculation(wb)
 
     output = io.BytesIO()
     wb.save(output)
-    return output.getvalue()
+    return _populate_xlsx_cached_values(output.getvalue(), statement, end_row)
 
 
 def save_statement_excel(

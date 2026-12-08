@@ -254,6 +254,7 @@ class TestMultibankPipeline(unittest.TestCase):
             self.assertIsNone(ws1["C4"].value)
             self.assertEqual(ws1["H7"].value, "Categoria Manual (Opcional)")
             self.assertEqual(ws1["I7"].value, "[AUTO] Categoria Contable")
+            self.assertEqual(ws2["E7"].value, "CREDITO / PAGO MOVIL Y TRANSF. BS.")
 
             self.assertEqual(ws2.max_column, 9)
             self.assertEqual(ws2["I7"].value, "MOVIMIENTO NETO DEL DIA BS.")
@@ -946,6 +947,7 @@ class TestMultibankPipeline(unittest.TestCase):
         ws3 = wb["3_Otros_Egresos"]
         ws4 = wb["4_Guia_Uso_Diario"]
         self.assertEqual(ws1["I7"].value, "[AUTO] Categoria Contable")
+        self.assertEqual(ws2["E7"].value, "CREDITO / PAGO MOVIL Y TRANSF. BS.")
         self.assertIn("COMISION_PM_BDV", str(ws2["A43"].value))
         self.assertIn("COMISION_PM_BDV", str(ws2["E43"].value))
         self.assertIn("CONTROL MULTIBANCO (SUDEBAN)", str(ws3["A1"].value))
@@ -1037,6 +1039,243 @@ class TestMultibankPipeline(unittest.TestCase):
                 "'2_Conciliacion_Fiscal'!$A$1:$I$54",
             )
             self._assert_clean_workbook(wb, check_legacy=True)
+
+    def test_bancamiga_corporate_commissions_and_principal_isolation(self) -> None:
+        from app.parsers import classify_transaction
+
+        corporate_nd_cases = [
+            ("Comisión Crédito Inmediato", "COMISION_TRANSF"),
+            ("Comisión Débito Inmediato", "COMISION_TRANSF"),
+            ("ND Comisión Transferencia LBTR", "COMISION_TRANSF"),
+            ("Comision Solicitud Transf. Otros Bancos", "COMISION_TRANSF"),
+            ("Comisión Pago Móvil", "COMISION_PM_OTROS"),
+            ("Comisión Punto de Venta", "COMISION_POS"),
+            ("ND IGTF 2%", "IGTF_IMPUESTO"),
+            ("Impuesto Grandes Transacciones Financieras", "IGTF_IMPUESTO"),
+        ]
+        for desc, expected_cat in corporate_nd_cases:
+            self.assertEqual(
+                classify_transaction(desc, "ND", "BANCAMIGA"),
+                (expected_cat, False, None),
+                f"Expected {expected_cat} for BANCAMIGA ND {desc!r}",
+            )
+            for other_bank in ("BDV", "BDT", "BANESCO", None):
+                cat, rev, reason = classify_transaction(desc, "ND", other_bank)
+                self.assertEqual(cat, "OTROS_EGRESOS", f"{desc!r} leaked to {cat} on {other_bank}")
+                self.assertTrue(rev)
+                self.assertTrue(reason)
+
+        principal_outflows = (
+            "ND Credito Inmediato",
+            "ND Credito Inmediato Dist Cliente",
+            "ND Debito Inmediato",
+            "Transf. Internet Terceros",
+            "ND Transf. Terc. Otros Bancos Pago Movil",
+            "ND Transf. Terc. Mismo Banco P2C",
+            "Salida de Fondos BCV",
+            "Consumo Masterdebit Nacional - AUTOMERCADO",
+            "Recarga Digitel",
+        )
+        for desc in principal_outflows:
+            cat, rev, reason = classify_transaction(desc, "ND", "BANCAMIGA")
+            self.assertEqual(cat, "OTROS_EGRESOS", f"Principal {desc!r} must stay OTROS_EGRESOS")
+            self.assertTrue(rev)
+            self.assertTrue(reason)
+
+        corporate_nc_cases = [
+            ("NC Transf. Distinto cliente Internet", "PAGO_MOVIL"),
+            ("Entradas de Fondos BCV", "PAGO_MOVIL"),
+            ("Entrada de Fondos BCV", "PAGO_MOVIL"),
+        ]
+        for desc, expected_cat in corporate_nc_cases:
+            self.assertEqual(
+                classify_transaction(desc, "NC", "BANCAMIGA"),
+                (expected_cat, False, None),
+                f"Expected {expected_cat} for BANCAMIGA NC {desc!r}",
+            )
+            for other_bank in ("BDV", "BDT", "BANESCO", None):
+                cat, rev, reason = classify_transaction(desc, "NC", other_bank)
+                self.assertEqual(cat, "OTROS_CREDITOS", f"{desc!r} leaked to {cat} on {other_bank}")
+                self.assertTrue(rev)
+                self.assertTrue(reason)
+
+    def _assert_ooxml_cached_values(
+        self,
+        xlsx_bytes: bytes,
+        statement: Any,
+        *,
+        end_row: int,
+    ) -> None:
+        import xml.etree.ElementTree as ET
+        import zipfile
+
+        NS_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+        NS_REL_ATTR = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+        NS_PKG_REL = "http://schemas.openxmlformats.org/package/2006/relationships"
+
+        with zipfile.ZipFile(io.BytesIO(xlsx_bytes), "r") as zf:
+            wb_root = ET.fromstring(zf.read("xl/workbook.xml"))
+            calc_pr = wb_root.find(f"{{{NS_MAIN}}}calcPr")
+            self.assertIsNotNone(calc_pr, "Missing <calcPr> in xl/workbook.xml")
+            self.assertEqual(calc_pr.get("calcMode"), "auto")
+            self.assertEqual(calc_pr.get("fullCalcOnLoad"), "1")
+
+            rels_root = ET.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
+            rel_targets = {
+                rel.get("Id"): rel.get("Target", "")
+                for rel in rels_root.findall(f"{{{NS_PKG_REL}}}Relationship")
+            }
+            sheet_paths: dict[str, str] = {}
+            for sheet_el in wb_root.findall(f".//{{{NS_MAIN}}}sheet"):
+                rid = sheet_el.get(NS_REL_ATTR)
+                target = rel_targets[rid].lstrip("/")
+                if not target.startswith("xl/"):
+                    target = f"xl/{target}"
+                sheet_paths[sheet_el.get("name", "")] = target
+
+            for sheet_name in (
+                "1_Movimientos_Diarios",
+                "2_Conciliacion_Fiscal",
+                "3_Otros_Egresos",
+            ):
+                self.assertIn(sheet_name, sheet_paths)
+                ws_root = ET.fromstring(zf.read(sheet_paths[sheet_name]))
+                for cell_el in ws_root.findall(f".//{{{NS_MAIN}}}c"):
+                    tags = [child.tag.split("}")[-1] for child in cell_el]
+                    if "f" in tags:
+                        self.assertIn("v", tags, f"Missing <v> for formula cell {sheet_name}!{cell_el.get('r')}")
+                        self.assertLess(
+                            tags.index("f"),
+                            tags.index("v"),
+                            f"<v> appears before <f> in {sheet_name}!{cell_el.get('r')}",
+                        )
+                    if cell_el.get("t") == "str":
+                        self.assertIn("v", tags, f"Missing <v> on t='str' cell {sheet_name}!{cell_el.get('r')}")
+
+        wb_formulas = openpyxl.load_workbook(io.BytesIO(xlsx_bytes), data_only=False)
+        self._assert_clean_workbook(wb_formulas, check_legacy=True)
+        self.assertTrue(str(wb_formulas["1_Movimientos_Diarios"]["E4"].value).startswith("="))
+        self.assertTrue(str(wb_formulas["2_Conciliacion_Fiscal"]["C4"].value).startswith("="))
+        self.assertTrue(str(wb_formulas["3_Otros_Egresos"]["I4"].value).startswith("="))
+
+        wb_vals = openpyxl.load_workbook(io.BytesIO(xlsx_bytes), data_only=True)
+        ws1 = wb_vals["1_Movimientos_Diarios"]
+        ws2 = wb_vals["2_Conciliacion_Fiscal"]
+        ws3 = wb_vals["3_Otros_Egresos"]
+
+        self.assertAlmostEqual(float(ws1["E4"].value), statement.totals.total_debits, places=2)
+        self.assertAlmostEqual(float(ws1["G4"].value), statement.totals.total_credits, places=2)
+        self.assertEqual(ws1["I4"].value, len(statement.transactions))
+        self.assertEqual(ws1["I8"].value, statement.transactions[0].category_code)
+        if len(statement.transactions) < (end_row - 7):
+            blank_row = 8 + len(statement.transactions)
+            self.assertIn(ws1.cell(blank_row, 9).value, (None, ""))
+
+        active_dates = sorted(
+            {
+                tx.tx_date.date() if isinstance(tx.tx_date, datetime.datetime) else tx.tx_date
+                for tx in statement.transactions
+            }
+        )
+        self.assertEqual(ws2["C4"].value, len(active_dates))
+        for idx, d in enumerate(active_dates[:31]):
+            cell_val = ws2.cell(8 + idx, 1).value
+            self.assertIsInstance(cell_val, (datetime.date, datetime.datetime))
+            parsed_date = cell_val.date() if isinstance(cell_val, datetime.datetime) else cell_val
+            self.assertEqual(parsed_date, d)
+
+        if len(active_dates) < 31:
+            inactive_row = 8 + len(active_dates)
+            self.assertIn(ws2.cell(inactive_row, 1).value, (None, ""))
+            self.assertIn(ws2["A38"].value, (None, ""))
+
+        for col_letter in ("B", "C", "D", "E", "F", "G", "H", "I"):
+            self.assertIsInstance(ws2[f"{col_letter}39"].value, (int, float))
+
+        self.assertAlmostEqual(float(ws2["E42"].value), statement.totals.comision_pm_otros, places=2)
+        self.assertAlmostEqual(float(ws2["E43"].value), statement.totals.comision_pm_bdv, places=2)
+        self.assertAlmostEqual(float(ws2["E44"].value), statement.totals.comision_transf, places=2)
+        self.assertAlmostEqual(float(ws2["E45"].value), statement.totals.comision_pos, places=2)
+        self.assertAlmostEqual(float(ws2["E46"].value), statement.totals.comision_otra, places=2)
+        self.assertAlmostEqual(float(ws2["E47"].value), statement.totals.subtotal_comisiones_bancarias, places=2)
+        self.assertAlmostEqual(float(ws2["E48"].value), statement.totals.mto_cta, places=2)
+        self.assertAlmostEqual(float(ws2["E49"].value), statement.totals.igtf_impuesto, places=2)
+        self.assertAlmostEqual(float(ws2["E50"].value), statement.totals.ret_islr, places=2)
+        self.assertAlmostEqual(float(ws2["E51"].value), statement.totals.total_gastos_deducibles, places=2)
+        self.assertAlmostEqual(float(ws2["E52"].value), statement.totals.total_cargos_bancarios_fiscales, places=2)
+        self.assertAlmostEqual(float(ws2["E53"].value), statement.totals.otros_egresos, places=2)
+        self.assertAlmostEqual(float(ws2["E54"].value), statement.totals.total_columna_h, places=2)
+
+        otros_txs = [tx for tx in statement.transactions if tx.category_code == "OTROS_EGRESOS"]
+        self.assertEqual(ws3["F4"].value, len(otros_txs))
+        self.assertAlmostEqual(float(ws3["I4"].value), statement.totals.otros_egresos, places=2)
+        self.assertEqual(ws3["F5"].value, 0)
+        self.assertAlmostEqual(float(ws3["I5"].value), statement.totals.otros_egresos, places=2)
+        total_row = (7 + len(otros_txs) + 1) if otros_txs else 9
+        if otros_txs:
+            first_otros = otros_txs[0]
+            first_amt = float(abs(first_otros.debit) if first_otros.movement_type == "ND" else abs(first_otros.credit))
+            self.assertEqual(ws3["H8"].value, "OTROS_EGRESOS")
+            self.assertAlmostEqual(float(ws3["I8"].value), first_amt, places=2)
+        self.assertAlmostEqual(float(ws3.cell(total_row, 7).value), statement.totals.otros_egresos, places=2)
+        self.assertEqual(ws3.cell(total_row, 8).value, len(otros_txs))
+        self.assertAlmostEqual(float(ws3.cell(total_row, 9).value), statement.totals.otros_egresos, places=2)
+
+    def test_excel_cached_values_and_calc_mode_reconciliation(self) -> None:
+        from app.exporters.excel_exporter import DEFAULT_TEMPLATE_PATH, export_statement_to_excel
+        from app.parsers.base import compute_statement_totals
+        from app.schemas.statement import NormalizedTransaction, ParsedStatement
+
+        for pdf_path in (BDV_PDF, BDT_PDF, BANCAMIGA_PDF):
+            statement = _parse_cached_sample(pdf_path)
+            xlsx_bytes = export_statement_to_excel(statement)
+            self._assert_ooxml_cached_values(xlsx_bytes, statement, end_row=657)
+
+        txs = [
+            NormalizedTransaction(
+                row_index=i,
+                excel_row=7 + i,
+                tx_date=datetime.date(2026, 10, 1 + (i % 28)),
+                reference=f"{i:013d}",
+                description=f"PAGOMOVIL OTROS BANCOS {i}",
+                movement_type="NC",
+                debit=0.0,
+                credit=10.0,
+                category_code="PAGO_MOVIL",
+                needs_review=False,
+            )
+            for i in range(1, 661)
+        ]
+        totals, alerts = compute_statement_totals(txs)
+        extended_stmt = ParsedStatement(
+            bank_code="BDV",
+            bank_name="Banco de Venezuela",
+            sudeban_code="0102",
+            company_name="TEST EMPRESA C.A.",
+            rif="J-123456789",
+            account_number="0102****0001",
+            period_label="01/10/2026 - 31/10/2026",
+            transactions=txs,
+            alerts=alerts,
+            totals=totals,
+        )
+        extended_bytes = export_statement_to_excel(extended_stmt)
+        self._assert_ooxml_cached_values(extended_bytes, extended_stmt, end_row=667)
+
+        import xml.etree.ElementTree as ET
+        import zipfile
+
+        with zipfile.ZipFile(DEFAULT_TEMPLATE_PATH, "r") as zf:
+            wb_root = ET.fromstring(zf.read("xl/workbook.xml"))
+            calc_pr = wb_root.find("{http://schemas.openxmlformats.org/spreadsheetml/2006/main}calcPr")
+            self.assertIsNotNone(calc_pr)
+            self.assertEqual(calc_pr.get("calcMode"), "auto")
+            self.assertEqual(calc_pr.get("fullCalcOnLoad"), "1")
+        tpl_vals = openpyxl.load_workbook(DEFAULT_TEMPLATE_PATH, data_only=True)
+        self.assertEqual(tpl_vals["1_Movimientos_Diarios"]["I4"].value, 0)
+        self.assertEqual(tpl_vals["2_Conciliacion_Fiscal"]["C4"].value, 0)
+        self.assertEqual(tpl_vals["2_Conciliacion_Fiscal"]["E53"].value, 0)
+        self.assertEqual(tpl_vals["3_Otros_Egresos"]["F4"].value, 0)
 
 
 if __name__ == "__main__":
